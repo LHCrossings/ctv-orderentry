@@ -589,10 +589,13 @@ def analyze_weekly_distribution(weekly_spots: List[int], flight_start: str, flig
     
     # Don't forget the last range
     if current_range_start is not None:
-        # Use flight end date (already capped)
+        # The range ends with its last counted WEEK, capped at the flight end. A flight
+        # header can run a week past the last week column (H/L 13938: columns end 11/23,
+        # flight ends 12/6), and that tail week carries no spots (Lee 11/30).
+        range_end = min(current_week_date - timedelta(days=1), flight_end_dt)
         ranges.append({
             'start_date': current_range_start.strftime("%m/%d/%Y"),
-            'end_date': flight_end,
+            'end_date': range_end.strftime("%m/%d/%Y"),
             'spots': current_range_spots_per_week * current_range_week_count,
             'spots_per_week': current_range_spots_per_week,
             'num_weeks': current_range_week_count

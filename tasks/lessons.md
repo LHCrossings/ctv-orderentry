@@ -3614,3 +3614,20 @@ the truth").
    because a file name, email subject or folder name differs.
 2. Flag a market only when the DOCUMENT is silent or self-contradictory (two DMA values, a
    DMA that maps to no station), never on metadata outside the document.
+
+## A Line's Last Range Took the FLIGHT End, Not Its Last Week Column — a Header Can Run a Week Past the Grid, and the Tail Week Then Gets Spots Nobody Ordered
+
+**Session:** Lee, H/L Toyota SFO 13938 (contract 3138) — "there should be zero spots this week" (2026-11-30)
+
+**Rule:** `analyze_weekly_distribution` closed every range at its week boundary except the LAST one,
+which it ended at `flight_end`. Estimate 13938 has week columns 11/2-11/23 and a flight end of
+12/6, so the M-F line (8 + 8) entered as 11/16-12/4 with 16 spots: 10 aired in the two ordered
+weeks, 6 placed in the week of 11/30, and the Added Value line (which follows the paid span)
+put 7 more there. Spot totals and money matched the IO, so no reconciliation could see it.
+
+**How to apply:**
+1. Every range ends at `min(end of its last counted week, flight end)`
+   (`tests/unit/test_hl_last_range_ends_with_its_week.py`).
+2. A check on totals cannot see a date error; the gather preview must show each line's dates
+   beside the IO's week columns, and a line that ends after the last column's week is a stop.
+3. When a flight header and the week grid disagree on the last week, the grid is the order.
