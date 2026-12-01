@@ -306,7 +306,7 @@
         <div class="picker-card" onclick="setMode('standard')">
             <div class="picker-icon">📋</div>
             <div class="picker-name">Standard Order</div>
-            <div class="picker-desc">Agency or direct order backwrite using a placement confirmation CSV.</div>
+            <div class="picker-desc">Agency or non-agency order backwrite using a placement confirmation CSV.</div>
         </div>
         <div class="picker-card" onclick="setMode('worldlink')">
             <div class="picker-icon">🌐</div>
@@ -548,10 +548,10 @@
                     </select>
                 </div>
                 <div class="form-group">
-                    <label for="agency_flag">Agency / Direct</label>
+                    <label for="agency_flag">Agency / Non-Agency</label>
                     <select name="agency_flag" id="agency_flag" onchange="toggleAgencyFee()">
                         <option value="Agency" selected>Agency</option>
-                        <option value="Direct">Direct</option>
+                        <option value="Non-Agency">Non-Agency</option>
                     </select>
                 </div>
                 <div class="form-group" id="agency-fee-group">
