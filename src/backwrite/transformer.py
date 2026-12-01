@@ -898,6 +898,9 @@ def _fill_run_sheet(
             elif spec == "broker_fees" and is_agency and agency_fee > 0:
                 # Live formula so gross/broker/net reconcile inside Excel (no drift).
                 cell.value = f"=P{row_num}*{agency_fee:g}"
+            elif spec == "agency_flag":
+                # Last gate before the log: only 'Agency' / 'Non-Agency' is ever written.
+                cell.value = _canon_agency(rr.get(spec))
             elif spec in rr:
                 cell.value = rr[spec]
 

@@ -763,6 +763,12 @@ def save_to_excel_with_template(df: pd.DataFrame, agency_fee: float = 0.15) -> b
     its row-2 formulas and formatting to every data row.  Returns raw bytes
     suitable for streaming as a download.  Mirrors EtereBridge's save_to_excel().
     """
+    from .transformer import _canon_agency
+
+    if "Agency?" in df.columns:
+        # Last gate before the log: only 'Agency' / 'Non-Agency' is ever written.
+        df = df.copy()
+        df["Agency?"] = df["Agency?"].map(_canon_agency)
     if not _AVAILABLE:
         buf = io.BytesIO()
         with pd.ExcelWriter(buf, engine="openpyxl") as w:
@@ -953,7 +959,9 @@ def _apply_user_inputs(
     """
     df["Billing Type"] = billing_type
     df["Revenue Type"] = revenue_type
-    df["Agency?"] = agency_flag
+    from .transformer import _canon_agency
+
+    df["Agency?"] = _canon_agency(agency_flag)
     df["Sales Person"] = sales_person
     df["Affidavit?"] = affidavit
     df["Estimate"] = estimate
