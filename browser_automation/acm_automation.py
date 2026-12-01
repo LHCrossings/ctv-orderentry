@@ -272,10 +272,10 @@ def gather_acm_inputs(xlsx_path: str) -> Optional[dict]:
             print("  ✗ Invalid ID — aborting")
             return None
         customer_id = int(raw_id)
-        raw_bt = input("  Billing type [direct/agency]: ").strip().lower()
+        raw_bt = input("  Billing type [non-agency/agency]: ").strip().lower()
         billing_type = "agency" if raw_bt.startswith("a") else "direct"
         save = (
-            input(f"  Save '{order.agency}' (ID {customer_id}, {billing_type}) to DB? (y/n): ")
+            input(f"  Save '{order.agency}' (ID {customer_id}, {'agency' if billing_type == 'agency' else 'non-agency'}) to DB? (y/n): ")
             .strip()
             .lower()
         )

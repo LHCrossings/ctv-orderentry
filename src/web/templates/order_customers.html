@@ -152,7 +152,7 @@
                 <label>Billing Type</label>
                 <select id="f-billing_type">
                     <option value="agency">Agency</option>
-                    <option value="direct">Direct</option>
+                    <option value="direct">Non-Agency</option>
                 </select>
             </div>
         </div>
@@ -238,7 +238,7 @@ function renderTable() {
             <td>${esc(r.customer_id || '')}</td>
             <td>${esc(r.code_name || '')}</td>
             <td>${esc(r.description_name || '')}</td>
-            <td><span class="tag tag-${r.billing_type === 'agency' ? 'agency' : 'direct'}">${esc(r.billing_type || 'agency')}</span></td>
+            <td><span class="tag tag-${r.billing_type === 'agency' ? 'agency' : 'direct'}">${r.billing_type === 'direct' ? 'non-agency' : esc(r.billing_type || 'agency')}</span></td>
             <td>${r.default_market ? esc(r.default_market) : '<span class="muted">—</span>'}</td>
             <td class="sep-cell">${r.separation_customer}/${r.separation_order}/${r.separation_event}</td>
             <td><button class="btn-danger del-btn" data-name="${esc(r.customer_name)}" data-type="${esc(r.order_type)}">Delete</button></td>

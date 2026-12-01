@@ -129,7 +129,7 @@ def gather_ai_fallback_inputs(pdf_path: str) -> Optional[dict]:
     print("AI-EXTRACTED ORDER  (review carefully — extracted by Claude, not a tested parser)")
     print(f"{'='*64}")
     print(f"Advertiser: {order.client or '(unknown)'}")
-    print(f"Agency:     {order.agency or '(none / direct)'}")
+    print(f"Agency:     {order.agency or '(none / non-agency)'}")
     print(f"Markets:    {', '.join(order.markets)}")
     print(f"Flight:     {order.flight_start} -> {order.flight_end}   rates_are_net={order.rates_are_net}")
     print(f"Lines:      {len(order.lines)}")
@@ -178,10 +178,10 @@ def gather_ai_fallback_inputs(pdf_path: str) -> Optional[dict]:
             print("  ✗ Invalid customer ID — aborting")
             return None
         customer_id = int(raw_id)
-        raw_bt = input(f"  Billing type [agency/direct] [{billing_type}]: ").strip().lower()
+        raw_bt = input(f"  Billing type [agency/non-agency] [{'agency' if billing_type == 'agency' else 'non-agency'}]: ").strip().lower()
         if raw_bt:
             billing_type = 'agency' if raw_bt.startswith('a') else 'direct'
-        if input(f"  Save '{client}' (ID {customer_id}, {billing_type}) to DB? (y/n): ").strip().lower() in ('y', 'yes'):
+        if input(f"  Save '{client}' (ID {customer_id}, {'agency' if billing_type == 'agency' else 'non-agency'}) to DB? (y/n): ").strip().lower() in ('y', 'yes'):
             _upsert_customer(str(customer_id), client, separation, billing_type)
 
     # ── Contract code + description ───────────────────────────────────────

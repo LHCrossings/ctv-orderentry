@@ -283,7 +283,7 @@ def gather_harrahs_inputs(source_path: str) -> Optional[dict]:
     order = parse_harrahs(source_path)
 
     print(f"\n{'=' * 64}")
-    print(f"Client:     {order.client}   (direct — no agency, 0% commission)   {order.option}")
+    print(f"Client:     {order.client}   (non-agency, 0% commission)   {order.option}")
     print(f"Contact:    {order.contact}  {order.email}")
     print(f"Market:     {order.market_code or '?'}   ({order.market_label})")
     print(

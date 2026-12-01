@@ -187,10 +187,10 @@ def gather_tt_inputs(xlsx_path: str) -> Optional[dict]:
             print("  ✗ Invalid ID — aborting")
             return None
         customer_id = int(raw_id)
-        raw_bt = input("  Billing type [agency/direct]: ").strip().lower()
-        billing_type = 'direct' if raw_bt.startswith('d') else 'agency'
+        raw_bt = input("  Billing type [agency/non-agency]: ").strip().lower()
+        billing_type = 'direct' if raw_bt.startswith(('d', 'n')) else 'agency'
         save = input(
-            f"  Save '{client}' (ID {customer_id}, {billing_type}) to DB? (y/n): "
+            f"  Save '{client}' (ID {customer_id}, {'agency' if billing_type == 'agency' else 'non-agency'}) to DB? (y/n): "
         ).strip().lower()
         if save in ('y', 'yes'):
             _upsert_customer(str(customer_id), client, separation, billing_type)

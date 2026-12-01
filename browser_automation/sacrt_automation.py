@@ -140,7 +140,7 @@ def gather_sacrt_inputs(pdf_path: str) -> Optional[dict]:
 
     print(f"\n{'='*64}")
     print(f"Customer: {DEFAULT_CLIENT_NAME}  (Etere customer ID {DEFAULT_CUSTOMER_ID})")
-    print("Billing:  DIRECT — no agency, no commission (3Fold directed the buy only)")
+    print("Billing:  NON-AGENCY — no commission (3Fold directed the buy only)")
     print(f"Market:   {', '.join(doc.markets)}")
     print(f"Campaign: {doc.campaign}")
     print(f"\n  Flight {doc.flight_start}–{doc.flight_end}  "
