@@ -1316,3 +1316,34 @@ pull of only the spots on the hiatus days, so the reschedule places only those. 
 ### Review
 Fixture is the 11/23 workbook with the September cells set to 9/6, 9/13, 9/20. Export of it: 11 lines,
 12 periods each, 6,552 spots, $118,800, schema-valid.
+
+## EQC / TH Media revision capability (2026-12-03)
+
+Source: `Copy of TH Media_ EQC_2026-2027 Updated schedule REV2.xlsx` (Charmaine). Same 24 week columns
+and 9 programs as the proposal; counts change from the week of 12/7/26 on (paid 336 -> 686, bonus
+336 -> 666, gross $15,600 -> $32,600). One season = four Etere contracts (3135, 3136, 3140, 3141).
+State found 12/3: 3135 weeks 12/7 and 12/21 already carry the REV2 counts (ROWSTATUS 2, 0 placed);
+3136/3140/3141 (162 lines) are at the old counts with every spot placed, no creative assigned.
+
+- [x] `eqc_revision.plan_revision(order, etere_lines, revision_start)`: pure diff, one item per
+      (program, week >= start): UNCHANGED / CHANGE n->m / ADD / REMOVE; match on contract + week
+      Monday + description + rate + booking code; refuse on an ambiguous or aired line
+- [x] Gather: when a quarter's contract is in Etere, ask "Is this a revision?" then "What is the
+      start date of this revision? [first week that differs]"; print the diff per contract;
+      `Apply? [y/n/abort]` with both consequences stated
+- [x] Apply (one transaction per contract, same planner re-run inside it): CHANGE = unschedule the
+      line's spots from BOTH tables, set N_PASSAGGI / weekly cap / max per day, ROWSTATUS 0, rewrite
+      day revenue; ADD = `add_contract_line(contract_id=)`; REMOVE = listed, not written (delete in
+      the app); refresh header totals and dates; ghost check; fresh-connection readback
+- [x] Tests: REV2 workbook as fixture; diff against a snapshot of the four contracts' lines;
+      no-op when Etere already matches; tamper cases (aired line, duplicate match)
+- [x] `--dry-run` rehearsal on the four live contracts (rollback): all four verified in-transaction, 477 spots unscheduled, 155 lines re-counted, 84 s from KL
+- [ ] Lee runs the live entry (drop the REV2 sheet, answer the revision date, `y`)
+- [x] Update memory `project_eqc_parser.md`
+
+### Review (12/3)
+- Decisions (Lee): CHANGE = unschedule the whole line + re-place; revised lines go Ready (0); lines
+  that already match are left alone.
+- Finding: 3135 week 12/21 was edited by hand to the 12/7 pattern; the sheet has Vietnamese Drama 2
+  (Etere 3) and BNS Vietnamese 11 (Etere 10). The revision corrects both and sets them Ready.
+- REMOVE is listed and not written (delete the line in the Etere app).

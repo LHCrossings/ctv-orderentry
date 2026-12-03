@@ -172,6 +172,94 @@ def _confirm_start_date(order: EQCOrder) -> Optional[date]:
     return earliest
 
 
+# ─── Revision prompts ────────────────────────────────────────────────────────
+
+
+def _short(d: date) -> str:
+    return f"{d.month}/{d.day}/{d.strftime('%y')}"
+
+
+def _ask_revision_start(
+    order: EQCOrder, quarters: list[dict], existing_ids: dict
+) -> Optional[date]:
+    """When contracts for this sheet's quarters are in Etere, ask whether the sheet is a
+    revision and from what date. Returns the revision start date, or None for a new entry.
+    Every week column that STARTS on or after the date is compared with Etere."""
+    found = [(q["code"], existing_ids[q["code"]]) for q in quarters if existing_ids.get(q["code"])]
+    if not found:
+        return None
+    print("\n  Already in Etere: " + ", ".join(f"{c} (ID {i})" for c, i in found))
+    raw = input("  Is this sheet a revision of those contracts? [Y/n]: ").strip().lower()
+    if raw not in ("", "y", "yes"):
+        return None
+
+    upcoming = [d for d in order.week_dates if d >= date.today()]
+    default = upcoming[0] if upcoming else order.week_dates[-1]
+    while True:
+        raw = input(f"  What is the start date of this revision? [{_short(default)}]: ").strip()
+        try:
+            start = _parse_date(raw) if raw and raw.lower() not in ("y", "yes") else default
+        except ValueError:
+            print(f"  ✗ Could not read '{raw}' as a date (use m/d/yy).")
+            continue
+        scope = [d for d in order.week_dates if d >= start]
+        if not scope:
+            print(f"  ✗ No week on the sheet starts on or after {_short(start)}.")
+            continue
+        print(
+            f"  Weeks compared with Etere ({len(scope)}): {_short(scope[0])} through "
+            f"the week of {_short(scope[-1])}. Earlier weeks are not touched."
+        )
+        return start
+
+
+def _confirm_revision(order: EQCOrder, quarter_inputs: list[dict], spot_duration: int) -> bool:
+    """Show what the revision will write on each existing contract and ask once.
+    The write re-plans with the same function inside its transaction."""
+    from browser_automation.eqc_revision import (
+        ADD,
+        CHANGE,
+        RevisionError,
+        load_etere_lines,
+        plan_revision,
+        print_plan,
+    )
+    from browser_automation.etere_direct_client import connect
+
+    revised = [q for q in quarter_inputs if q.get("contract_id")]
+    if not revised:
+        return True
+    to_write = 0
+    conn = connect()
+    try:
+        cur = conn.cursor()
+        for q in revised:
+            specs = build_quarter_lines(order, {"cols": q["cols"]}, spot_duration)
+            try:
+                items = plan_revision(
+                    specs, load_etere_lines(cur, q["contract_id"]), _parse_date(q["revision_start"])
+                )
+            except RevisionError as exc:
+                print(f"\n  ✗ {q['code']}: {exc}")
+                return False
+            print_plan(q["code"], q["contract_id"], items)
+            to_write += sum(1 for it in items if it.action in (CHANGE, ADD))
+    finally:
+        conn.close()
+    if not to_write:
+        print("\n  Etere already matches the sheet from the revision date: nothing to write.")
+        return True
+    raw = (
+        input(
+            "\n  Apply this revision? y = write the changes shown above; "
+            "n = stop, nothing is written [y/n]: "
+        )
+        .strip()
+        .lower()
+    )
+    return raw in ("y", "yes")
+
+
 # ─── Line builder (no DB — used by both the entry path and verification) ─────
 
 
@@ -246,11 +334,16 @@ def gather_eqc_inputs(xlsx_path: str) -> Optional[dict]:
             f"  {tag} {ln.program.strip():28} {ln.days:6} {ln.time_raw:16} {rate}  {ln.week_spots}"
         )
 
-    # Start-date sanity check
-    start_override = _confirm_start_date(order)
-    if start_override is None:
-        print("  ✗ No flight start date found — aborting")
-        return None
+    # Revision? (contracts for these quarters already in Etere)
+    existing_ids = {q["code"]: _existing_contract(q["code"]) for q in quarters}
+    revision_start = _ask_revision_start(order, quarters, existing_ids)
+
+    # Start-date sanity check (a revision's start is the date just answered)
+    if revision_start is None:
+        start_override = _confirm_start_date(order)
+        if start_override is None:
+            print("  ✗ No flight start date found — aborting")
+            return None
 
     # Customer (advertiser). EQC is a fixed single client; default to ID 20.
     cust = _lookup_customer(order.client)
@@ -284,7 +377,31 @@ def gather_eqc_inputs(xlsx_path: str) -> Optional[dict]:
     for q in quarters:
         qlabel = q["desc"].split()[-1]
         print(f"  ── {qlabel} ({_fmt_mmddyyyy(q['start'])} – {_fmt_mmddyyyy(q['end'])}) ──")
-        existing = _existing_contract(q["code"])
+        existing = existing_ids.get(q["code"])
+        if existing and revision_start is not None:
+            in_scope = [
+                order.week_dates[c] for c in q["cols"] if order.week_dates[c] >= revision_start
+            ]
+            if not in_scope:
+                print(
+                    f"    '{q['code']}' (ID {existing}) ends before the revision date: not touched"
+                )
+                continue
+            quarter_inputs.append(
+                {
+                    "cols": q["cols"],
+                    "start": _fmt_mmddyyyy(q["start"]),
+                    "end": _fmt_mmddyyyy(q["end"]),
+                    "code": q["code"],
+                    "description": q["desc"],
+                    "contract_id": existing,
+                    "revision_start": _fmt_mmddyyyy(revision_start),
+                }
+            )
+            print(
+                f"    '{q['code']}' (ID {existing}): revised from {_fmt_mmddyyyy(revision_start)}"
+            )
+            continue
         if existing:
             raw = (
                 input(
@@ -309,6 +426,9 @@ def gather_eqc_inputs(xlsx_path: str) -> Optional[dict]:
                 "description": desc,
             }
         )
+
+    if revision_start is not None and not _confirm_revision(order, quarter_inputs, spot_duration):
+        return None
 
     return {
         "customer_id": customer_id,
@@ -410,6 +530,11 @@ def run_eqc_order(order: EQCOrder, inputs: dict) -> list[tuple[str, bool]]:
     """
     results: list[tuple[str, bool]] = []
     for quarter in inputs.get("quarters", []):
+        if quarter.get("contract_id"):
+            from browser_automation.eqc_revision import apply_revision
+
+            results.append((quarter["code"], apply_revision(order, inputs, quarter)))
+            continue
         code = _create_quarter_contract(order, inputs, quarter)
         results.append((quarter.get("code", "TH EQC"), code is not None))
     return results
