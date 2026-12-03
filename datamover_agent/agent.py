@@ -249,6 +249,16 @@ def _safe(s: str) -> str:
     return "".join(c for c in s if c.isalnum() or c in "-_").strip() or "capture"
 
 
+def _capture_filename(
+    network: str, isci_code: Optional[str], client: str, start_dt: datetime
+) -> str:
+    """Market_ISCI_Date_Time.mp4 (Lee 12/3). A manual capture with no ISCI keeps the client name."""
+    net_s = _safe(network.replace(" ", "_"))
+    isci = (isci_code or "").strip()
+    ident = _safe((isci or client).replace(" ", "_"))
+    return f"{net_s}_{ident}_{_filename_ts(start_dt, network)}.mp4"
+
+
 def _cap_path(cap: dict) -> Path:
     subfolder = cap.get("subfolder", "")
     return (
@@ -496,9 +506,9 @@ async def _do_poll() -> dict:
 
             cap["start_time"] = new_start.isoformat()
             cap["original_ora"] = new_ora
-            net_s = _safe(cap["network"].replace(" ", "_"))
-            client_s = _safe(cap["client"].replace(" ", "_"))
-            cap["filename"] = f"{net_s}_{client_s}_{_filename_ts(new_start, cap['network'])}.mp4"
+            cap["filename"] = _capture_filename(
+                cap["network"], cap.get("isci_code"), cap["client"], new_start
+            )
             delay = max(0.0, (new_start - datetime.now()).total_seconds())
             cap["status"] = "pending"
             _save_db()
@@ -544,10 +554,7 @@ async def create_capture(req: CaptureRequest):
         start_dt = now
         delay = 0.0
 
-    net_s = _safe(req.network.replace(" ", "_"))
-    client_s = _safe(req.client.replace(" ", "_"))
-    ts = _filename_ts(start_dt, req.network)
-    filename = f"{net_s}_{client_s}_{ts}.mp4"
+    filename = _capture_filename(req.network, req.isci_code, req.client, start_dt)
 
     captures[cap_id] = {
         "id": cap_id,
@@ -621,9 +628,9 @@ async def update_capture(cap_id: str, req: CaptureUpdate):
         if start_dt.tzinfo is not None:
             start_dt = start_dt.astimezone().replace(tzinfo=None)
         cap["start_time"] = start_dt.isoformat()
-        net_s = _safe(cap["network"].replace(" ", "_"))
-        client_s = _safe(cap["client"].replace(" ", "_"))
-        cap["filename"] = f"{net_s}_{client_s}_{_filename_ts(start_dt, cap['network'])}.mp4"
+        cap["filename"] = _capture_filename(
+            cap["network"], cap.get("isci_code"), cap["client"], start_dt
+        )
     else:
         start_dt = datetime.fromisoformat(cap["start_time"])
 
