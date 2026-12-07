@@ -383,7 +383,9 @@ def gather_scwa_inputs(pdf_path: str) -> Optional[dict]:
     start_mm = fs[0:2]
     end_mm   = fe[0:2]
     code_yymm = f"{yy}{start_mm}"                                          # first month only
-    desc_yymm = code_yymm if start_mm == end_mm else f"{yy}{start_mm}-{yy}{end_mm}"  # full range
+    end_yy = fe[8:10]                                                      # a Dec-Jan flight ends next year
+    desc_yymm = (code_yymm if (yy, start_mm) == (end_yy, end_mm)
+                 else f"{yy}{start_mm}-{end_yy}{end_mm}")                  # full range
 
     # ── Contract code / description ────────────────────────────────────────
     default_code = f"SCWA {code_yymm}"

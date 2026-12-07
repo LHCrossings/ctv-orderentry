@@ -129,3 +129,18 @@ def test_writer_walks_the_same_plan(monkeypatch):
     assert "_line_plan(order" in src
     assert "max_daily_run=p['max_daily']" in src and "date_from=p['date_from']" in src
     assert "enumerate(order.lines)" not in src
+
+
+def test_description_default_carries_the_end_months_own_year(monkeypatch):
+    """Dec 2026 - Jan 2027 offered '2612-2601' (Lee typed 2612-2701 by hand, 12/7)."""
+    order = _order(_line("Filipino", "12/05/2026", "12/31/2026", 15),
+                   _line("Filipino", "01/01/2027", "01/31/2027", 15))
+    monkeypatch.setattr(sa, "parse_scwa_pdf", lambda _p: order)
+    monkeypatch.setattr(sa, "_lookup_customer", lambda _a: 276)
+    monkeypatch.setattr(sa, "confirm_start_date", lambda fs, fe: date(2026, 12, 8))
+    import browser_automation.line_language as ll
+    monkeypatch.setattr(ll, "confirm_line_languages", lambda rows: ["T"] * len(rows))
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "")
+    out = sa.gather_scwa_inputs("x.pdf")
+    assert out["contract_code"] == "SCWA 2612"
+    assert out["description"] == "Sacramento County Water Agency 2612-2701"
