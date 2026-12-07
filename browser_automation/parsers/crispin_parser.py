@@ -259,6 +259,7 @@ class CrispinOrder:
     title: str = ""  # the sheet banner, e.g. "Crossings TV:  BAAQMD"
     subtitle: str = ""  # variant label under it, e.g. "NEW CREATIVE"
     sheet_name: str = ""  # the tab this order was read from
+    notes: List[str] = field(default_factory=list)  # what the reader corrected or assumed
 
     @property
     def paid_lines(self) -> List[CrispinLine]:
@@ -310,7 +311,48 @@ _HEADER_LABELS = {
     "languages",
     "payment terms",
     "revision",
+    "market",
+    "date",
 }
+
+
+# A bare money label. Which of two such columns is the rate and which the line
+# amount is decided by position against the week grid, never by the word.
+_MONEY_LABELS = {"rate", "gross", "net", "gross rate", "net rate", "unit rate", "amount", "total"}
+
+
+def _repair_week_years(
+    week_dates: List[date], sheet_date: Optional[date]
+) -> tuple[List[date], List[str]]:
+    """Week columns typed with the wrong year (the EQC lesson, 9/29): January 2027
+    columns typed in December 2026 as 1/4/2026, a Sunday eleven months before the
+    sheet's own date. Repaired only when it is deterministic: no column is a Monday
+    as typed, every column is before the sheet's date, and every column is a Monday
+    one year later. Anything else is left as typed, with a note when a column is
+    not a Monday."""
+    if all(d.weekday() == 0 for d in week_dates):
+        return week_dates, []
+    ref = sheet_date or date.today()
+    try:
+        shifted = [d.replace(year=d.year + 1) for d in week_dates]
+    except ValueError:  # Feb 29
+        shifted = []
+    if (
+        shifted
+        and all(d.weekday() != 0 and d < ref for d in week_dates)
+        and all(d.weekday() == 0 for d in shifted)
+    ):
+        a, b = week_dates[0], shifted[0]
+        return shifted, [
+            f"Week dates corrected: the sheet says {a.month}/{a.day}/{a.year} "
+            f"({a.strftime('%A')}, before the sheet's own date); read as "
+            f"{b.month}/{b.day}/{b.year} (Monday). Fix the year in the workbook."
+        ]
+    bad = next(d for d in week_dates if d.weekday() != 0)
+    return week_dates, [
+        f"Week column {bad.month}/{bad.day}/{bad.year} is a {bad.strftime('%A')}, not a "
+        "Monday. Broadcast weeks start on Monday; check the week dates."
+    ]
 
 
 def _is_proposal_sheet(ws) -> bool:
@@ -368,7 +410,7 @@ def parse_crispin_xlsx(path: str, sheet_name: Optional[str] = None) -> CrispinOr
     advertiser = str(hdr.get("advertiser", "")).strip()
     contact = str(hdr.get("contact", "")).strip()
     email = str(hdr.get("email", "")).strip()
-    order_date = _to_date(hdr.get("revision"))
+    order_date = _to_date(hdr.get("revision")) or _to_date(hdr.get("date"))
     # Sheet title: the "Crossings TV:  <client>" banner above the header block.
     # (The Station cell is a bare "Crossings TV" — the colon is the discriminator.)
     # The cell directly under it is the variant subtitle ("NEW CREATIVE" / "RE-USE
@@ -392,6 +434,7 @@ def parse_crispin_xlsx(path: str, sheet_name: Optional[str] = None) -> CrispinOr
     col: dict[str, int] = {}
     week_cols: List[int] = []
     week_dates: List[date] = []
+    money_cols: List[int] = []
 
     for ri, r in enumerate(rows):
         cells_l = [str(c).strip().lower() if c is not None else "" for c in r]
@@ -406,6 +449,8 @@ def parse_crispin_xlsx(path: str, sheet_name: Optional[str] = None) -> CrispinOr
                     col["unit"] = ci
                 elif cl.startswith("discounted"):
                     col["disc"] = ci
+                elif cl in _MONEY_LABELS:
+                    money_cols.append(ci)
                 elif cl == "length":
                     col["length"] = ci
                 elif cl.startswith("total spots"):
@@ -418,6 +463,20 @@ def parse_crispin_xlsx(path: str, sheet_name: Optional[str] = None) -> CrispinOr
                 if d is not None:
                     week_cols.append(ci)
                     week_dates.append(d)
+            # A sheet without the template's 'Discounted Rate' / 'Proposed Contract
+            # Amount' labels (Charmaine's H&L avails, 12/7: 'GROSS' twice) names the
+            # two money columns by POSITION: the one left of the week grid is the
+            # rate, the one right of it is the line amount. The rate x spots ==
+            # amount reconciliation below then proves the reading.
+            if week_cols:
+                if "disc" not in col:
+                    left = [ci for ci in money_cols if ci < week_cols[0]]
+                    if len(left) == 1:
+                        col["disc"] = left[0]
+                if "amount" not in col:
+                    right = [ci for ci in money_cols if ci > week_cols[-1]]
+                    if len(right) == 1:
+                        col["amount"] = right[0]
             break
         # Market banner (before the grid): a row naming a market. The real
         # banner ("San Francisco Bay Area - Xfinity Channel 3131 / KQTA 15.3")
@@ -436,9 +495,21 @@ def parse_crispin_xlsx(path: str, sheet_name: Optional[str] = None) -> CrispinOr
         raise ValueError("Crispin parser: could not find the 'Language/Daypart' column header row")
     if not week_cols:
         raise ValueError("Crispin parser: no weekly date columns found in the header row")
-    for req in ("lang", "daypart", "disc", "length"):
+    if "disc" not in col:
+        raise ValueError(
+            "the grid has no rate column: label ONE column left of the week dates "
+            "'Discounted Rate', 'Rate', 'Gross' or 'Net'"
+        )
+    for req, label in (("lang", "Language"), ("daypart", "Daypart"), ("length", "Length")):
         if req not in col:
-            raise ValueError(f"Crispin parser: missing '{req}' column in header row")
+            raise ValueError(f"the grid's header row has no '{label}' column")
+    week_dates, notes = _repair_week_years(week_dates, order_date)
+
+    # A 'Market' header cell names the market when no channel banner does.
+    stated_market = str(hdr.get("market", "")).strip()
+    if stated_market and not market_locked:
+        if any(k in stated_market.lower() for keys, _c in _MARKET_MAP for k in keys):
+            market_label = stated_market
 
     market_code = "SFO"
     for keys, code in _MARKET_MAP:
@@ -522,6 +593,7 @@ def parse_crispin_xlsx(path: str, sheet_name: Optional[str] = None) -> CrispinOr
         title=title,
         subtitle=subtitle,
         sheet_name=ws.title,
+        notes=notes,
     )
 
     # ── Reconcile each line's money against the sheet's own arithmetic ──

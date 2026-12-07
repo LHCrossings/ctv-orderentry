@@ -390,7 +390,7 @@ def build_preview(
         )
     flight_start = min(ln.start for ln in lines)
     flight_end = max(ln.end for ln in lines)
-    notes: List[str] = []
+    notes: List[str] = list(getattr(order, "notes", None) or [])
     for ch in order.charges:
         notes.append(
             f"{ch.description}: ${ch.amount:,.2f} gross, carried as a one-unit line in the "
