@@ -1137,6 +1137,19 @@ def _normalize_sagent(order) -> dict:
 
 
 def get_order_detail(file_path: Path, order_type: str, user_inputs: dict | None = None) -> dict:
+    """The order's normalized detail, as it was ENTERED: when the gathered
+    answers say :15 traffic runs on a :30 order, every :30 line is shown as a
+    :15 line with doubled spots at half the rate, so the backwrite reconciles
+    with Etere. See `_parse_order_detail` for the fields."""
+    detail = _parse_order_detail(file_path, order_type, user_inputs)
+    from browser_automation import thirty_as_fifteens
+
+    if thirty_as_fifteens.wanted(user_inputs):
+        detail = thirty_as_fifteens.convert_detail(detail)
+    return detail
+
+
+def _parse_order_detail(file_path: Path, order_type: str, user_inputs: dict | None = None) -> dict:
     """
     Parse the given file and return a normalized detail dict.
 

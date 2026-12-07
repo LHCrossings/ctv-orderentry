@@ -918,6 +918,20 @@ EXEC web_sales_savecontractgeneral
 
         # Duration
         dur_seconds = _duration_str_to_seconds(duration)
+
+        # :15 traffic on a :30 order (thirty_as_fifteens): one ordered :30 is two
+        # :15 spots at half the rate. Position-locked, linked and hidden lines keep
+        # their shape.
+        from browser_automation import thirty_as_fifteens as _t15
+        if (_t15.is_active() and dur_seconds == 30
+                and not (is_bookend or is_billboard or is_bottom
+                         or linked_line_id or hide_from_scheduler)):
+            was = (total_spots, rate)
+            total_spots, spots_per_week, max_daily_run, rate = _t15.split(
+                total_spots, spots_per_week, max_daily_run, rate)
+            dur_seconds = 15
+            print(f"[DIRECT] :30 → two :15s: {was[0]} spots @ ${was[1]:.2f} "
+                  f"→ {total_spots} spots @ ${rate:.4f}")
         dur_frames  = _seconds_to_frames(dur_seconds)
 
         # Max daily run (auto-calculate if not supplied)

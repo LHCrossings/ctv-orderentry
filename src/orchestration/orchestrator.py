@@ -461,6 +461,7 @@ class ApplicationOrchestrator:
                         print(f"\n[CANCELLED] {display_name} input gathering cancelled")
                         continue
                     inputs = self._confirm_separation(inputs)
+                    inputs = self._confirm_thirty_as_fifteens(order, inputs)
                     orders_with_input.append(order.with_input(inputs))
                 except ImportError as e:
                     print(f"\n[ERROR] Could not import {display_name} automation: {e}")
@@ -532,6 +533,38 @@ class ApplicationOrchestrator:
         print("  often a messy IO that should be revised before entry.")
         resp = input("  Continue entering this order anyway? (y/n): ").strip().lower()
         return resp in ("y", "yes")
+
+    def _confirm_thirty_as_fifteens(self, order, inputs: dict) -> dict:
+        """
+        UNIVERSAL: ask whether :15 traffic runs on this :30 order.
+
+        Asked only when the order has :30 lines (or their lengths cannot be
+        read). Yes → every :30 line is entered as a :15 line with double the
+        spots at half the rate; the contract total does not change.
+        """
+        if not isinstance(inputs, dict):
+            return inputs
+        from browser_automation import thirty_as_fifteens
+
+        try:
+            from web.parser_bridge import get_order_detail
+
+            n30 = thirty_as_fifteens.thirty_second_lines(
+                get_order_detail(Path(order.pdf_path), order.order_type.value)
+            )
+        except Exception:
+            n30 = None
+        if n30 == 0:
+            return inputs
+
+        what = f"{n30} :30 line(s)" if n30 else "lines whose length could not be read"
+        print(f"\n[SPOT LENGTH] This order has {what}.")
+        response = input("  Is Aki assigning :15 traffic to a :30 order? (y/N): ").strip().lower()
+        if response not in ("y", "yes"):
+            return inputs
+        print("  ✓ Every :30 line will be entered as :15 — double the spots, half the rate, "
+              "same contract total")
+        return {**inputs, thirty_as_fifteens.INPUT_KEY: True}
 
     def _confirm_separation(self, inputs: dict) -> dict:
         """

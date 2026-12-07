@@ -399,10 +399,15 @@ class OrderProcessingService:
         Returns:
             ProcessingResult
         """
-        method_name = self._PROCESSOR_DISPATCH.get(order.order_type)
-        if method_name:
-            return getattr(self, method_name)(order, shared_session)
-        return self.process_order(order, shared_session)  # RPM + future agencies
+        # :15 traffic on a :30 order: the gather's answer switches the line
+        # writer's conversion on for this order only.
+        from browser_automation import thirty_as_fifteens
+
+        with thirty_as_fifteens.active(thirty_as_fifteens.wanted(order.order_input)):
+            method_name = self._PROCESSOR_DISPATCH.get(order.order_type)
+            if method_name:
+                return getattr(self, method_name)(order, shared_session)
+            return self.process_order(order, shared_session)  # RPM + future agencies
 
     def _enrich_results(self, results: list[ProcessingResult]) -> list[ProcessingResult]:
         """Populate Contract.etere_id (the Etere DB contract ID) for every
