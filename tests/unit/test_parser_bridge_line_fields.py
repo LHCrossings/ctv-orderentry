@@ -26,7 +26,7 @@ SPOT_NAMES = {"weekly_spots", "spots_per_week", "total_spots", "spots", "num_spo
 
 
 def _dedicated_keys() -> set[str]:
-    src = inspect.getsource(pb.get_order_detail)
+    src = inspect.getsource(pb._parse_order_detail)
     return {k for k in pb._REGISTRY if f'order_type == "{k}"' in src}
 
 
