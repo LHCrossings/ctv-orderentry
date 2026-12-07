@@ -11,6 +11,11 @@ Structure:
 - Total spots covers the full flight; no weekly breakdown
 - Max daily run = ceil(total_spots / eligible_days_in_flight)
 - No agency: direct client billing
+- Late order: when the flight starts tomorrow or earlier the gather asks for
+  the real start date. A line keeps ALL its spots and opens on that date, so
+  its max/day is recalculated over the days that remain; a line with no
+  eligible day left cannot be delivered and needs an explicit "y" to enter
+  the order without it. `_line_plan` drives both the preview and the writer.
 
 ROS schedule (as of Apr 1, 2026):
   Chinese (M/C):   M-Su  6a–11:59p
@@ -23,7 +28,7 @@ ROS schedule (as of Apr 1, 2026):
 import math
 import os
 import sys
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
@@ -32,6 +37,7 @@ if str(_project_root) not in sys.path:
     sys.path.insert(0, str(_project_root))
 
 from browser_automation.etere_client import EtereClient
+from browser_automation.line_planner import active_days, confirm_start_date, fmt_mmddyyyy
 from browser_automation.parsers.scwa_parser import SCWAOrder, parse_scwa_pdf
 from src.domain.enums import OrderType, SeparationInterval
 
@@ -51,16 +57,6 @@ _ROS_MAP: dict[str, tuple[str, str]] = {
     'hmong':       ('Sa-Su', '6p-8p'),
     'south asian': ('M-Su',  '1p-4p'),
     'vietnamese':  ('M-Su',  '10a-1p'),
-}
-
-# Weekday sets for eligible-day counting (Monday=0)
-_DAY_SETS: dict[str, set] = {
-    'M-Su':  {0, 1, 2, 3, 4, 5, 6},
-    'M-F':   {0, 1, 2, 3, 4},
-    'M-Sa':  {0, 1, 2, 3, 4, 5},
-    'Sa-Su': {5, 6},
-    'Sa':    {5},
-    'Su':    {6},
 }
 
 
@@ -107,21 +103,75 @@ def _language_key(language_block: str) -> str:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# DAY / SPOT CALCULATIONS
+# LINE PLAN (single source of truth for the gather preview AND the writer)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _eligible_days_in_flight(days_pattern: str, start_str: str, end_str: str) -> int:
-    """Count eligible broadcast days within start_str–end_str (MM/DD/YYYY)."""
-    eligible = _DAY_SETS.get(days_pattern, _DAY_SETS['M-Su'])
-    start = datetime.strptime(start_str, '%m/%d/%Y')
-    end   = datetime.strptime(end_str,   '%m/%d/%Y')
-    count = 0
-    current = start
-    while current <= end:
-        if current.weekday() in eligible:
-            count += 1
-        current += timedelta(days=1)
-    return max(count, 1)
+def _flight(order: SCWAOrder) -> tuple[date, date]:
+    """Earliest line start and latest line end (the order has no header dates)."""
+    return (min(_parse_date(ln.start_date) for ln in order.lines),
+            max(_parse_date(ln.end_date) for ln in order.lines))
+
+
+def _line_plan(order: SCWAOrder, start_from: Optional[date] = None) -> tuple[list[dict], list[str]]:
+    """One Etere line per proposal line, with a late start applied.
+
+    A line that opens before `start_from` opens ON it and keeps every spot, so
+    its max/day is recalculated over the eligible days that remain. A line with
+    no eligible day on or after `start_from` is left out and reported in
+    `notes`, as is a line whose language block has no ROS window.
+
+    Returns (plan, notes). Each plan row carries `line_idx`, the line's index
+    in `order.lines` (the per-line language answers are keyed on it).
+    """
+    from browser_automation.etere_direct_client import parse_day_bits
+
+    plan: list[dict] = []
+    notes: list[str] = []
+    for line_idx, line in enumerate(order.lines):
+        lang_label = line.language_block.split('(')[0].strip()
+        lang_key = _language_key(line.language_block)
+        if not lang_key or lang_key not in _ROS_MAP:
+            notes.append(f"{line.total_spots} spot(s) not entered: unknown language block "
+                         f"{line.language_block!r}")
+            continue
+
+        days, time_str = _ROS_MAP[lang_key]
+        time_from, time_to = EtereClient.parse_time_range(time_str)
+        days, _ = EtereClient.check_sunday_6_7a_rule(days, time_str)
+
+        orig_from = _parse_date(line.start_date)
+        date_to = _parse_date(line.end_date)
+        date_from = max(orig_from, start_from) if start_from else orig_from
+        n_days = active_days(date_from, date_to, parse_day_bits(days)) if date_from <= date_to else 0
+        if n_days == 0:
+            notes.append(f"{line.total_spots} spot(s) dropped: {lang_label} "
+                         f"{line.start_date}–{line.end_date} has no {days} day on or after "
+                         f"{fmt_mmddyyyy(date_from)}")
+            continue
+
+        plan.append({
+            'line_idx':    line_idx,
+            'line':        line,
+            'label':       lang_label,
+            'days':        days,
+            'time_range':  f"{time_from}-{time_to}",
+            'description': f"{days} {lang_label} ROS",
+            'date_from':   date_from,
+            'date_to':     date_to,
+            'total_spots': line.total_spots,
+            'active_days': n_days,
+            'max_daily':   max(1, math.ceil(line.total_spots / n_days)),
+            'moved':       date_from != orig_from,
+        })
+    return plan, notes
+
+
+def _print_plan(plan: list[dict]) -> None:
+    for p in plan:
+        tag = "  ← late start" if p['moved'] else ""
+        print(f"    {p['description']:<24} {fmt_mmddyyyy(p['date_from'])}–{fmt_mmddyyyy(p['date_to'])}  "
+              f"{p['total_spots']:>3} spots  max {p['max_daily']}/day over {p['active_days']} day(s)  "
+              f"${p['line'].rate:,.2f}{tag}")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -188,15 +238,21 @@ def _create_scwa_contract_direct(order: SCWAOrder, inputs: dict) -> Optional[int
 
         separation = inputs.get('separation', SCWA_SEPARATION)
 
-        flight_start = min(order.lines, key=lambda ln: datetime.strptime(ln.start_date, '%m/%d/%Y')).start_date
-        flight_end   = max(order.lines, key=lambda ln: datetime.strptime(ln.end_date,   '%m/%d/%Y')).end_date
+        override = inputs.get('start_date_override')
+        plan, notes = _line_plan(order, _parse_date(override) if override else None)
+        for note in notes:
+            print(f"  ⚠ {note}")
+        if not plan:
+            print("[SCWA DIRECT] ✗ No line can be entered for this start date")
+            conn.close()
+            return None
 
         contract_id = client.create_contract_header(
             code=inputs['contract_code'],
             description=inputs['description'],
             customer_id=int(customer_id),
-            contract_date=_parse_date(flight_start),
-            contract_end_date=_parse_date(flight_end),
+            contract_date=min(p['date_from'] for p in plan),
+            contract_end_date=max(p['date_to'] for p in plan),
             contract_type=1,
             billing_type="client",
             note=inputs.get('notes', ''),
@@ -211,40 +267,25 @@ def _create_scwa_contract_direct(order: SCWAOrder, inputs: dict) -> Optional[int
         line_languages = inputs.get('line_languages') or []
 
         line_count = 0
-        for line_idx, line in enumerate(order.lines):
-            lang_key = _language_key(line.language_block)
-            if not lang_key or lang_key not in _ROS_MAP:
-                print(f"  ✗ Unknown language block: {line.language_block!r} — skipped")
-                continue
-
-            days, time_str = _ROS_MAP[lang_key]
-            time_from, time_to = EtereClient.parse_time_range(time_str)
-            adjusted_days, _  = EtereClient.check_sunday_6_7a_rule(days, time_str)
-            time_range = f"{time_from}-{time_to}"
-
-            eligible_days = _eligible_days_in_flight(adjusted_days, line.start_date, line.end_date)
-            max_daily_run = math.ceil(line.total_spots / eligible_days)
-
-            lang_label   = line.language_block.split('(')[0].strip()
-            description  = f"{adjusted_days} {lang_label} ROS"
-            duration_str = _secs_to_duration(line.duration_seconds)
-
+        for p in plan:
+            line, line_idx = p['line'], p['line_idx']
             line_count += 1
-            print(f"  [LINE {line_count}] {lang_label}: {line.start_date}–{line.end_date} "
-                  f"{line.total_spots} spots @ ${line.rate}")
+            print(f"  [LINE {line_count}] {p['label']}: {fmt_mmddyyyy(p['date_from'])}–"
+                  f"{fmt_mmddyyyy(p['date_to'])} {p['total_spots']} spots @ ${line.rate} "
+                  f"max {p['max_daily']}/day")
 
             client.add_contract_line(
                 market=SCWA_MARKET,
-                days=adjusted_days,
-                time_range=time_range,
-                description=description,
+                days=p['days'],
+                time_range=p['time_range'],
+                description=p['description'],
                 rate=float(line.rate),
-                total_spots=line.total_spots,
+                total_spots=p['total_spots'],
                 spots_per_week=0,
-                max_daily_run=max_daily_run,
-                date_from=_parse_date(line.start_date),
-                date_to=_parse_date(line.end_date),
-                duration=duration_str,
+                max_daily_run=p['max_daily'],
+                date_from=p['date_from'],
+                date_to=p['date_to'],
+                duration=_secs_to_duration(line.duration_seconds),
                 is_bonus=False,
                 booking_code=2,   # always Paid Commercial for SCWA
                 separation_intervals=separation,
@@ -298,6 +339,22 @@ def gather_scwa_inputs(pdf_path: str) -> Optional[dict]:
     total_spots = sum(ln.total_spots for ln in order.lines)
     total_cost  = sum(ln.total_spots * ln.rate for ln in order.lines)
     print(f"Lines:      {len(order.lines)}  ({total_spots} spots, ${total_cost:,.2f})")
+
+    # ── Start date (asked when the order is late) + the lines it produces ──
+    flight_start, flight_end = _flight(order)
+    start = confirm_start_date(flight_start, flight_end)
+    plan, plan_notes = _line_plan(order, start)
+    print(f"\n  Etere lines for a {fmt_mmddyyyy(start)} start:")
+    _print_plan(plan)
+    if plan_notes:
+        entered = sum(p['total_spots'] for p in plan)
+        print("\n  ⚠ Some spots will NOT be entered:")
+        for note in plan_notes:
+            print(f"      - {note}")
+        print(f"    Entering {entered} of {total_spots} ordered spots.")
+        if not plan or input("  Enter the order without them? (y/n): ").strip().lower() not in ('y', 'yes'):
+            print("  ✗ Cancelled — nothing entered")
+            return None
     print()
 
     # ── Customer lookup ────────────────────────────────────────────────────
@@ -370,6 +427,7 @@ def gather_scwa_inputs(pdf_path: str) -> Optional[dict]:
         'customer_id':   customer_id,
         'separation':    sep,
         'line_languages': line_languages,
+        'start_date_override': fmt_mmddyyyy(start),
     }
 
 
