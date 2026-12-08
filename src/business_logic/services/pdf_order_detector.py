@@ -20,6 +20,26 @@ from business_logic.services.order_detection_service import OrderDetectionServic
 from domain.enums import OrderType
 
 
+def _second_page_text(pdf: pdfplumber.PDF) -> str | None:
+    """Text of the page the agency rules read as "page 2".
+
+    An agency-system IO can put pages of terms between the cover and the
+    schedule (Crispin order 216085 rev 2: schedule on page 5). When a later
+    page opens with "Brand Time Schedule", that page is the one to read;
+    otherwise this is page 2 as before.
+    """
+    if len(pdf.pages) < 2:
+        return None
+    second = pdf.pages[1].extract_text()
+    if "Brand Time Schedule" in (second or ""):
+        return second
+    for page in pdf.pages[2:]:
+        text = page.extract_text() or ""
+        if text.lstrip().startswith("Brand Time Schedule"):
+            return text
+    return second
+
+
 class PDFOrderDetector:
     """
     Adapter that reads PDFs and uses OrderDetectionService for detection.
@@ -111,7 +131,7 @@ class PDFOrderDetector:
                 # Extract text from second page if available
                 second_page_text = None
                 if len(pdf.pages) > 1:
-                    second_page_text = pdf.pages[1].extract_text()
+                    second_page_text = _second_page_text(pdf)
 
                 # Image-based PDF? Fall back to OCR before giving up
                 if len(first_page_text.strip()) < 50:
@@ -259,7 +279,7 @@ class PDFOrderDetector:
                 first_page_text = pdf.pages[0].extract_text() or ""
                 second_page_text = None
                 if len(pdf.pages) > 1:
-                    second_page_text = pdf.pages[1].extract_text()
+                    second_page_text = _second_page_text(pdf)
 
                 # Image-based PDF? Fall back to OCR
                 if len(first_page_text.strip()) < 50:
@@ -383,7 +403,7 @@ class PDFOrderDetector:
 
                 second_page_text = None
                 if len(pdf.pages) > 1:
-                    second_page_text = pdf.pages[1].extract_text()
+                    second_page_text = _second_page_text(pdf)
 
             # Image-only (scanned) PDF — extract_text() yields nothing, so the
             # text-based client-name patterns never match and the UI shows

@@ -79,6 +79,23 @@ _BASE_LANGUAGES = [
     "Chinese",
 ]
 
+
+def _respell_language(program: str) -> str:
+    """Correct a language word the buyer misspelt ('Catonese' → 'Cantonese').
+
+    Only a near miss of ONE known language name is corrected (one or two
+    letters off); anything else is returned unchanged and the caller refuses.
+    """
+    import difflib
+
+    names = [n for n in _BASE_LANGUAGES if " " not in n]
+    out = []
+    for word in program.split():
+        hit = difflib.get_close_matches(word.title(), names, n=1, cutoff=0.85)
+        out.append(hit[0] if hit else word)
+    return " ".join(out)
+
+
 # Time range at the END of a daypart string, e.g. "M-F 7p-8p" → "7p-8p".
 _TIME_RE = re.compile(r"(\d{1,2}(?::\d{2})?\s*[apAP]?\s*[-–]\s*\d{1,2}(?::\d{2})?\s*[apAP])")
 
@@ -1186,6 +1203,14 @@ def parse_crispin_pdf(path: str) -> CrispinOrder:
     charges: List[CrispinCharge] = []
     for no in grid_order:
         rec = grid[no]
+        if guess_language(rec["program"]) is None and not _CHARGE_RE.search(rec["program"]):
+            fixed = _respell_language(rec["program"])
+            if fixed != rec["program"]:
+                print(
+                    f"[PARSER] ⚠ Crispin PDF line {no}: program {rec['program']!r} "
+                    f"read as {fixed!r} (misspelt language on the IO)"
+                )
+                rec["program"] = fixed
         if guess_language(rec["program"]) is None:
             if not _CHARGE_RE.search(rec["program"]):
                 raise ValueError(
