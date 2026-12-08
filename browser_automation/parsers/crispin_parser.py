@@ -271,6 +271,8 @@ class CrispinOrder:
     estimate_detail: str = ""  # "BAAQ 2026 TV SUMMERCAMPAIGN"
     revision: str = ""  # "2"
     client_code: str = ""  # "BAAQ"
+    product_code: str = ""  # "BAAQ"
+    product_name: str = ""  # "Bay Area Air Quality"
     station_code: str = ""  # "3131CA"
     # ── proposal workbook only ──
     title: str = ""  # the sheet banner, e.g. "Crossings TV:  BAAQMD"
@@ -854,6 +856,12 @@ def parse_crispin_pdf(path: str) -> CrispinOrder:
         client_code = m.group(1).strip()
         advertiser = m.group(2).strip()
 
+    product_code, product_name = "", ""
+    m = re.search(r"^PRODUCT\s+([A-Z0-9]+)\s+(.+?)\s*$", all_text, re.MULTILINE)
+    if m:
+        product_code = m.group(1).strip()
+        product_name = m.group(2).strip()
+
     market_label = ""
     m = re.search(
         r"\bMarket\s+([A-Z]{2,4})\s+([A-Z]{2})\s+(.+?)(?:\s+RTG\b|$)", all_text, re.MULTILINE
@@ -1310,6 +1318,8 @@ def parse_crispin_pdf(path: str) -> CrispinOrder:
         estimate_detail=estimate_detail,
         revision=revision,
         client_code=client_code,
+        product_code=product_code,
+        product_name=product_name,
         station_code=station_code,
     )
 
@@ -1319,4 +1329,28 @@ def parse_crispin(path: str) -> CrispinOrder:
     proposal workbook (.xlsx/.xlsm). One order shape either way."""
     return (
         parse_crispin_pdf(path) if str(path).lower().endswith(".pdf") else parse_crispin_xlsx(path)
+    )
+
+
+def customer_order_ref(order: CrispinOrder) -> str:
+    """Customer Order Ref for an official IO: 'Est 0002, Order 216085' (the
+    Daviselen shape, Lee 12/8). Blank for a proposal, which carries no order."""
+    if not order.order_number:
+        return ""
+    est = f"Est {order.estimate}, " if order.estimate else ""
+    return f"{est}Order {order.order_number}"
+
+
+def header_notes(order: CrispinOrder) -> str:
+    """Contract Notes for an official IO: the IO's own CLIENT / PRODUCT /
+    ESTIMATE block (Lee 12/8). A field the IO does not print is left out."""
+    rows = [
+        ("CLIENT", order.client_code, order.advertiser),
+        ("PRODUCT", order.product_code, order.product_name),
+        ("ESTIMATE", order.estimate, order.estimate_detail),
+    ]
+    if order.source_format != "pdf":
+        return ""
+    return "\n".join(
+        " ".join(x for x in (label, code, name) if x) for label, code, name in rows if code or name
     )

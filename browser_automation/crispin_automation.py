@@ -76,6 +76,8 @@ from browser_automation.line_planner import (
 )
 from browser_automation.parsers.crispin_parser import (
     CrispinOrder,
+    customer_order_ref,
+    header_notes,
     parse_crispin,
     split_daypart,
 )
@@ -375,8 +377,14 @@ def gather_crispin_inputs(source_path: str) -> Optional[dict]:
         'fee_pct':             fee_pct,
     }
     if order.order_number:
-        est = f", Est {order.estimate}" if order.estimate else ""
-        inputs['customer_ref'] = f"Order {order.order_number}{est}"
+        inputs['customer_ref'] = customer_order_ref(order)
+    notes = header_notes(order)
+    if notes:
+        inputs['notes'] = notes
+        print(f"Customer ref: {inputs.get('customer_ref', '')}")
+        print("Notes:")
+        for row in notes.splitlines():
+            print(f"  {row}")
     return inputs
 
 
@@ -441,6 +449,7 @@ def _create_crispin_contract(order: CrispinOrder, inputs: dict) -> Optional[str]
             contract_type=1,
             billing_type=billing_type,
             customer_order_ref=inputs.get('customer_ref', ''),
+            note=inputs.get('notes', ''),
             allow_rename=True,
         )
         print(f"[CRISPIN] ✓ Contract header: ID={contract_id}  code='{contract_code}'")

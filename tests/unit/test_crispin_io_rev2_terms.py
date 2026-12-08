@@ -61,3 +61,21 @@ def test_respell_corrects_a_near_miss_only():
 
 def test_rev1_still_parses_the_same():
     assert len(parse_crispin_pdf(REV1).lines) == 4
+
+
+def test_customer_ref_is_estimate_then_order_like_daviselen(order):
+    assert cp.customer_order_ref(order) == "Est 0002, Order 216085"
+
+
+def test_header_notes_are_the_ios_client_product_estimate_block(order):
+    assert cp.header_notes(order).splitlines() == [
+        "CLIENT BAAQ Bay Area Air Quality",
+        "PRODUCT BAAQ Bay Area Air Quality",
+        "ESTIMATE 0002 BAAQMD - WINTER 2026 TV",
+    ]
+
+
+def test_the_automation_sends_ref_and_notes_to_the_header():
+    src = (_root / "browser_automation" / "crispin_automation.py").read_text()
+    assert "inputs['customer_ref'] = customer_order_ref(order)" in src
+    assert "note=inputs.get('notes', '')" in src
