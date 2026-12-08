@@ -142,3 +142,9 @@ def test_every_client_sends_the_airings_row_id():
     page = (_ROOT / "src" / "web" / "templates" / "airchecks.html").read_text(encoding="utf-8")
     assert '"tpalinse_id": s["tpalinse_id"]' in server
     assert "tpalinse_id:      airing.tpalinse_id" in page
+
+
+def test_post_roll_covers_a_spot_that_airs_late():
+    from web.routes import airchecks
+
+    assert airchecks.POST_ROLL_SECS >= 60

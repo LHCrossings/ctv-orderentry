@@ -37,7 +37,10 @@ MARKET_NAMES = {
 }
 
 PRE_ROLL_SECS = 20
-POST_ROLL_SECS = 30
+# Etere re-times an hour while it plays, so a spot can air later than the last time the agent read
+# (12/7/2026 as-run: SFO +27 s, SEA +19 s in the 11:30 half hour). A long file is no problem; a
+# spot cut off is (Lee 12/7).
+POST_ROLL_SECS = 60
 LATER_AIRINGS_MAX = 5  # following airings carried per spot row for the per-spot Queue button
 
 
