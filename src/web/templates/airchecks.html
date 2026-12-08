@@ -1046,6 +1046,7 @@ async function postCapture(s, airing) {
             notes:            s.customer_ref || selectedContract.code,
             isci_code:        s.isci_code,
             original_ora:     airing.air_ora,
+            tpalinse_id:      airing.tpalinse_id,
         }),
     });
     return resp.ok;

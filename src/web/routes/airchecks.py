@@ -79,6 +79,7 @@ def _fetch_etere_spots(
                 tp.COD_USER    AS market_id,
                 tp.DATA        AS air_date,
                 tp.ORA         AS air_ora,
+                tp.ID_TPALINSE AS tpalinse_id,
                 dbo.tcFrames2Msec(dbo.getVideoStandard(tp.COD_USER), tp.ORA) AS air_ms,
                 cr.DURATA      AS duration_frames,
                 ct.CUSTOMERREF AS customer_ref,
@@ -137,6 +138,7 @@ def _fetch_etere_spots(
             )
             airing = {
                 "air_ora": int(row["air_ora"]),
+                "tpalinse_id": int(row["tpalinse_id"]),
                 "air_datetime": air_dt.isoformat(),
                 "air_datetime_local": local_display,
                 "capture_start": (air_dt - timedelta(seconds=PRE_ROLL_SECS)).isoformat(),
@@ -267,6 +269,7 @@ def schedule_airchecks_for_contract(contract_id: int) -> dict:
                 "notes": s.get("customer_ref") or "",
                 "isci_code": s["isci_code"],
                 "original_ora": s["air_ora"],
+                "tpalinse_id": s["tpalinse_id"],
             }
         ).encode()
         req = urllib.request.Request(f"{AGENT_URL}/captures", data=payload, method="POST")

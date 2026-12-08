@@ -56,6 +56,10 @@ def _row(isci, market, day, hhmm, dur_frames=450):
         "market_id": market,
         "air_date": day,
         "air_ora": int(ms / 1000 * 29.97),
+        "tpalinse_id": market * 10_000_000
+        + day.toordinal() % 1000 * 10_000
+        + int(h) * 100
+        + int(m),
         "air_ms": ms,
         "duration_frames": dur_frames,
         "customer_ref": "1-MD10-2611CT",
@@ -127,10 +131,17 @@ def test_first_rows_carry_the_same_spots_following_upcoming_airings_only():
     assert [a["air_datetime"] for a in later] == ["2026-11-01T18:12:00"]
     assert later[0]["capture_start"] == "2026-11-01T18:11:40"
     assert later[0]["air_datetime_local"] == "11/1 at 9:12:00PM EST"
-    assert set(later[0]) == {"air_ora", "air_datetime", "air_datetime_local", "capture_start"}
+    assert set(later[0]) == {
+        "air_ora",
+        "tpalinse_id",
+        "air_datetime",
+        "air_datetime_local",
+        "capture_start",
+    }
     assert by_isci["MCIM136526VH"]["later_airings"] == [
         {
             "air_ora": by_isci["MCIM136526VH"]["later_airings"][0]["air_ora"],
+            "tpalinse_id": by_isci["MCIM136526VH"]["later_airings"][0]["tpalinse_id"],
             "air_datetime": "2026-10-30T03:19:00",
             "air_datetime_local": "10/30 at 6:19:00AM EDT",
             "capture_start": "2026-10-30T03:18:40",

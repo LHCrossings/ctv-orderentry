@@ -29,7 +29,7 @@ try:
     _MARKET_TZ = {
         "NYC": ZoneInfo("America/New_York"),
         "WDC": ZoneInfo("America/New_York"),
-        "MMT": ZoneInfo("America/New_York"),
+        "MMT": ZoneInfo("America/Chicago"),
         "CMP": ZoneInfo("America/Chicago"),
         "HOU": ZoneInfo("America/Chicago"),
         "DAL": ZoneInfo("America/Chicago"),
@@ -63,8 +63,13 @@ PORT = 8765
 
 ETERE_DB_SERVER = "100.85.38.72"  # Etere SQL Server (internal 10.0.0 or Tailscale)
 ETERE_DB_NAME = "Etere_crossing"
-POLL_INTERVAL_SEC = 600  # 10 minutes
-RESCHEDULE_MIN_SHIFT_SEC = 30  # ignore sub-30-second drift
+POLL_INTERVAL_SEC = 60  # loop tick
+POLL_FAR_INTERVAL_SEC = 600  # a capture further out than the near window is re-read this often
+POLL_NEAR_WINDOW_SEC = 900  # inside the last 15 minutes a capture is re-read every tick
+POLL_STOP_BEFORE_SEC = 30  # too close to its start to cancel and re-arm safely
+PRE_ROLL_SEC = 20  # mirrors PRE_ROLL_SECS in src/web/routes/airchecks.py
+RESCHEDULE_MIN_SHIFT_SEC = 5  # must stay below the pre-roll, or an earlier move cuts the head off
+MATCH_MAX_DISTANCE_SEC = 3 * 3600  # an ISCI airing further than this is another airing, not ours
 
 # ── OneDrive auto-upload ──────────────────────────────────────────────────────
 ONEDRIVE_ROOT = Path(r"C:\Users\usrdm1\OneDrive - crossingstv.com\Airchecks")
@@ -114,7 +119,7 @@ NETWORK_COD_USER: dict[str, int] = {
 NETWORK_TO_PT_HOURS: dict[str, int] = {
     "NYC": -3,
     "WDC": -3,
-    "MMT": -3,
+    "MMT": -2,
     "CMP": -2,
     "HOU": -2,
     "DAL": -2,
@@ -277,6 +282,7 @@ class CaptureRequest(BaseModel):
     notes: str = ""
     isci_code: Optional[str] = None  # spot code; enables Etere polling to track schedule moves
     original_ora: Optional[int] = None  # TPALINSE ORA value (frames) at time of scheduling
+    tpalinse_id: Optional[int] = None  # the airing's own TPALINSE row; the poll follows THIS row
 
 
 class CaptureUpdate(BaseModel):
@@ -392,17 +398,58 @@ def _etere_connect():
     return pymssql.connect(server=db_server, user=db_user, password=db_pass, database=ETERE_DB_NAME)
 
 
-async def _do_poll() -> dict:
+def _air_pt(air_date, air_ms, network: str) -> datetime:
+    """Naive Pacific air time of a TPALINSE row (DATA + market-local ms of the broadcast day)."""
+    day = air_date.date() if hasattr(air_date, "date") else air_date
+    local = datetime.combine(day, datetime.min.time()) + timedelta(milliseconds=int(air_ms))
+    return local + timedelta(hours=NETWORK_TO_PT_HOURS.get(network, 0))
+
+
+def _pick_airing(rows: list, tpalinse_id: Optional[int], cap_air_pt: datetime, network: str):
+    """The row that is THIS capture's airing, or None.
+
+    `rows` are (ID_TPALINSE, ORA, DATA, air_ms) for the capture's ISCI and market.
+    An ISCI airs many times a day, so "the first row of the day" is some other
+    airing (12/7/2026: four captures for later airings were moved to ones that
+    had already run, and recorded at once). The row is the capture's own
+    TPALINSE id when it is still live; otherwise the airing nearest in time to
+    the one the capture was booked for, and only when it is near enough to be
+    the same airing.
+    """
+    if tpalinse_id is not None:
+        for row in rows:
+            if int(row[0]) == int(tpalinse_id):
+                return row
+    best = None
+    best_gap = None
+    for row in rows:
+        gap = abs((_air_pt(row[2], row[3], network) - cap_air_pt).total_seconds())
+        if best_gap is None or gap < best_gap:
+            best, best_gap = row, gap
+    if best is None or best_gap > MATCH_MAX_DISTANCE_SEC:
+        return None
+    return best
+
+
+def _poll_due(cap: dict, now: datetime, force: bool = False) -> bool:
+    """True when this capture's air time must be re-read from Etere on this tick."""
+    if not cap.get("isci_code") or cap.get("original_ora") is None:
+        return False
+    if cap.get("status") not in ("pending", "scheduled"):
+        return False
+    to_start = (datetime.fromisoformat(cap["start_time"]) - now).total_seconds()
+    if to_start <= POLL_STOP_BEFORE_SEC:
+        return False
+    if force or to_start <= POLL_NEAR_WINDOW_SEC or not cap.get("last_polled_at"):
+        return True
+    since = (now - datetime.fromisoformat(cap["last_polled_at"])).total_seconds()
+    return since >= POLL_FAR_INTERVAL_SEC - POLL_INTERVAL_SEC / 2
+
+
+async def _do_poll(force: bool = False) -> dict:
     """Run one poll cycle. Returns a summary dict. Called by the loop and the /poll endpoint."""
     now = datetime.now()
-    candidates = [
-        cap
-        for cap in list(captures.values())
-        if cap.get("isci_code")
-        and cap.get("original_ora") is not None
-        and cap.get("status") in ("pending", "scheduled")
-        and datetime.fromisoformat(cap["start_time"]) > now + timedelta(minutes=2)
-    ]
+    candidates = [cap for cap in list(captures.values()) if _poll_due(cap, now, force)]
     _poll_state["last_attempted"] = now.isoformat()
     _poll_state["candidate_count"] = len(candidates)
     _poll_state["last_error"] = None
@@ -426,20 +473,31 @@ async def _do_poll() -> dict:
         cur = conn.cursor()
         for cap in candidates:
             isci = cap["isci_code"]
+            network = cap.get("network", "")
             start_dt = datetime.fromisoformat(cap["start_time"])
-            query_date = (start_dt + timedelta(seconds=20)).date()
+            cap_air_pt = start_dt + timedelta(seconds=PRE_ROLL_SEC)
+            tp_id = cap.get("tpalinse_id")
+            # DATA is the market's broadcast day; around midnight it is a day
+            # either side of the Pacific date, so read three days and match.
+            day = cap_air_pt.date()
             try:
-                cod_user = NETWORK_COD_USER.get(cap.get("network", ""), 0)
+                cod_user = NETWORK_COD_USER.get(network, 0)
                 cur.execute(
-                    "SELECT TOP 1 ORA, DATA, "
+                    "SELECT ID_TPALINSE, ORA, DATA, "
                     "dbo.tcFrames2Msec(dbo.getVideoStandard(COD_USER), ORA) AS air_ms "
-                    "FROM TPALINSE "
-                    "WHERE COD_PROGRA = %s AND DATA = %s AND ORA > 0 "
-                    "AND COD_USER = %s AND LIVELLO = 0 "
-                    "ORDER BY ORA",
-                    (isci, query_date, cod_user),
+                    "FROM TPALINSE WITH (NOLOCK) "
+                    "WHERE COD_USER = %s AND LIVELLO = 0 AND ORA > 0 AND ("
+                    "  ID_TPALINSE = %s"
+                    "  OR (COD_PROGRA = %s AND DATA BETWEEN %s AND %s))",
+                    (
+                        cod_user,
+                        int(tp_id) if tp_id is not None else -1,
+                        isci,
+                        day - timedelta(days=1),
+                        day + timedelta(days=1),
+                    ),
                 )
-                row = cur.fetchone()
+                rows = cur.fetchall()
             except Exception as exc:
                 logging.warning("Poll: TPALINSE query failed for %s: %s", isci, exc)
                 continue
@@ -447,41 +505,45 @@ async def _do_poll() -> dict:
             cap["last_polled_at"] = datetime.now().isoformat()
             polled += 1
 
+            row = _pick_airing(rows, tp_id, cap_air_pt, network)
             if row is None:
                 logging.warning(
-                    "Poll: %s not found in TPALINSE on %s — spot may have been pulled",
+                    "Poll: no airing of %s near %s in TPALINSE (%s); spot may have been pulled",
                     isci,
-                    query_date,
+                    cap_air_pt,
+                    network,
                 )
                 continue
 
-            new_ora = row[0]
-            air_date = row[1]
-            air_ms = row[2]
-            orig_ora = cap["original_ora"]
-            shift_sec = (new_ora - orig_ora) / 30  # approximate delta for threshold check
+            new_ora = row[1]
+            new_air_pt = _air_pt(row[2], row[3], network)
+            shift_sec = (new_air_pt - cap_air_pt).total_seconds()
+            cap["tpalinse_id"] = int(row[0])  # follow this row from now on
 
             if abs(shift_sec) < RESCHEDULE_MIN_SHIFT_SEC:
-                logging.debug(
-                    "Poll: %s unchanged (shift %.1fs < threshold) — %s still at %s",
-                    isci,
-                    shift_sec,
-                    cap["id"],
-                    start_dt,
-                )
                 continue
 
             cap_id = cap["id"]
-            air_date_only = air_date.date() if hasattr(air_date, "date") else air_date
-            naive_local = datetime.combine(air_date_only, datetime.min.time()) + timedelta(
-                milliseconds=air_ms
-            )
-            new_air_pt = naive_local + timedelta(hours=NETWORK_TO_PT_HOURS.get(cap["network"], 0))
-            new_start = new_air_pt - timedelta(seconds=20)
+            if new_air_pt <= datetime.now():
+                # Etere says this airing has already run. A start in the past
+                # means "record now", which records something else. Leave it.
+                if cap.get("retime_refused_ora") != new_ora:
+                    cap["retime_refused_ora"] = new_ora
+                    logging.warning(
+                        "Poll: %s (%s) now shows air time %s, already past; capture %s left at %s",
+                        isci,
+                        network,
+                        new_air_pt,
+                        cap_id,
+                        start_dt,
+                    )
+                continue
+
+            new_start = new_air_pt - timedelta(seconds=PRE_ROLL_SEC)
             cap.setdefault("reschedule_history", []).append(
                 {
                     "detected_at": datetime.now().isoformat(),
-                    "old_ora": orig_ora,
+                    "old_ora": cap.get("original_ora"),
                     "new_ora": new_ora,
                     "shift_sec": round(shift_sec, 1),
                     "old_start": start_dt.isoformat(),
@@ -489,7 +551,7 @@ async def _do_poll() -> dict:
                 }
             )
             logging.info(
-                "Poll: %s shifted %+.0fs — rescheduling %s to %s",
+                "Poll: %s shifted %+.0fs; rescheduling %s to %s",
                 isci,
                 shift_sec,
                 cap_id,
@@ -523,10 +585,13 @@ async def _do_poll() -> dict:
 
 
 async def _poll_spots() -> None:
-    """Every 10 min: re-check TPALINSE for any contract-linked captures that have moved."""
+    """Every tick: re-read the air time of each queued capture that is due (see _poll_due)."""
     while True:
         await asyncio.sleep(POLL_INTERVAL_SEC)
-        await _do_poll()
+        try:
+            await _do_poll()
+        except Exception as exc:  # the loop must outlive one bad cycle
+            logging.warning("Poll cycle failed: %s", exc)
 
 
 # ── Routes ────────────────────────────────────────────────────────────────────
@@ -567,6 +632,7 @@ async def create_capture(req: CaptureRequest):
         "notes": req.notes,
         "isci_code": req.isci_code or None,
         "original_ora": req.original_ora,
+        "tpalinse_id": req.tpalinse_id,
         "status": "pending",
         "created_at": now.isoformat(),
         "ended_at": None,
@@ -628,6 +694,8 @@ async def update_capture(cap_id: str, req: CaptureUpdate):
         if start_dt.tzinfo is not None:
             start_dt = start_dt.astimezone().replace(tzinfo=None)
         cap["start_time"] = start_dt.isoformat()
+        # A hand-set time is the operator's; the Etere poll no longer moves this capture.
+        cap["original_ora"] = None
         cap["filename"] = _capture_filename(
             cap["network"], cap.get("isci_code"), cap["client"], start_dt
         )
@@ -725,7 +793,7 @@ async def deploy():
 @app.post("/poll")
 async def manual_poll():
     """Trigger an immediate Etere poll cycle and return the result."""
-    return await _do_poll()
+    return await _do_poll(force=True)
 
 
 @app.get("/health")
