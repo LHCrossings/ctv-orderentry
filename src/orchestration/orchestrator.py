@@ -536,13 +536,15 @@ class ApplicationOrchestrator:
 
     def _confirm_thirty_as_fifteens(self, order, inputs: dict) -> dict:
         """
-        UNIVERSAL: ask whether :15 traffic runs on this :30 order.
+        Sac Water (SCWA) only: ask whether :15 traffic runs on this :30 order.
 
-        Asked only when the order has :30 lines (or their lengths cannot be
+        No other order type is asked (Lee 12/8). Asked only when the order has :30 lines (or their lengths cannot be
         read). Yes → every :30 line is entered as a :15 line with double the
         spots at half the rate; the contract total does not change.
         """
         if not isinstance(inputs, dict):
+            return inputs
+        if str(getattr(order.order_type, "value", "")).lower() != "scwa":
             return inputs
         from browser_automation import thirty_as_fifteens
 

@@ -132,3 +132,10 @@ def test_enter_means_no_and_yes_sets_the_flag(monkeypatch):
     assert t15.INPUT_KEY not in out
     out, _ = _ask(monkeypatch, 3, "y")
     assert out[t15.INPUT_KEY] is True and out["separation"] == (15, 0, 0)
+
+
+def test_question_is_for_sac_water_only(monkeypatch):
+    """Lee 12/8: a Crispin order was asked; only SCWA is."""
+    monkeypatch.setattr(_Order.order_type, "value", "crispin")
+    out, asked = _ask(monkeypatch, 3, "y")
+    assert asked == [] and t15.INPUT_KEY not in out
