@@ -1351,6 +1351,9 @@ def header_notes(order: CrispinOrder) -> str:
     ]
     if order.source_format != "pdf":
         return ""
-    return "\n".join(
+    out = [
         " ".join(x for x in (label, code, name) if x) for label, code, name in rows if code or name
-    )
+    ]
+    if order.revision:
+        out.append(f"REVISION {order.revision}")
+    return "\n".join(out)

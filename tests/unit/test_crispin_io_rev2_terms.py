@@ -72,6 +72,7 @@ def test_header_notes_are_the_ios_client_product_estimate_block(order):
         "CLIENT BAAQ Bay Area Air Quality",
         "PRODUCT BAAQ Bay Area Air Quality",
         "ESTIMATE 0002 BAAQMD - WINTER 2026 TV",
+        "REVISION 2",
     ]
 
 
