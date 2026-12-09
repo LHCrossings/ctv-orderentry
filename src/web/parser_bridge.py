@@ -71,6 +71,7 @@ _DISPLAY_NAMES = {
     "CAFOB": "CA Alliance of Family Owned Businesses PAC",
     "CBM": "California Black Media",
     "GAUGER": "Gauger + Associates",
+    "SAESHE": "Saeshe / Cache Creek",
     "ILLOTTERY": "Illinois Lottery / Flowers",
     "POP": "POP",
     "IWCCA": "IW Group / Covered CA",
@@ -137,6 +138,7 @@ _REGISTRY = {
     "CAFOB": ("browser_automation.parsers.cafob_parser", "parse_cafob"),
     "CBM": ("browser_automation.parsers.cbm_parser", "parse_cbm"),
     "GAUGER": ("browser_automation.parsers.gauger_parser", "parse_gauger"),
+    "SAESHE": ("browser_automation.parsers.saeshe_parser", "parse_saeshe"),
     "ILLOTTERY": ("browser_automation.parsers.illottery_parser", "parse_illottery"),
     "POP": ("browser_automation.parsers.pop_parser", "parse_pop"),
     "IWCCA": ("browser_automation.parsers.iwcca_parser", "parse_iwcca"),
@@ -765,6 +767,59 @@ def _normalize_gauger(order) -> dict:
     }
 
 
+def _normalize_saeshe(order, user_inputs=None) -> dict:
+    """Saeshe (Cache Creek): one NET package amount for the order. The detail is the
+    automation's own line plan (what entry writes), with the NET per-spot rate (package
+    net / paid spots) + rates_are_net so the backwrite grosses up at full precision."""
+    from browser_automation.line_planner import parse_date
+    from browser_automation.saeshe_automation import DEFAULT_AGENCY_FEE, line_plan
+
+    ui = user_inputs if isinstance(user_inputs, dict) else {}
+    start = order.flight_start
+    if ui.get("start_date_override"):
+        try:
+            start = parse_date(ui["start_date_override"])
+        except Exception:
+            start = order.flight_start
+    plan = line_plan(order, start, float(ui.get("agency_pct") or DEFAULT_AGENCY_FEE))
+    market = _str(getattr(order, "market_code", ""))
+    lines = [
+        {
+            "description": p["description"],
+            "days": p["days"],
+            "time": p["time_range"],
+            "duration": _str(p["length_sec"]),
+            "weekly_spots": [],
+            "total_spots": p["total_spots"],
+            "rate": 0.0 if p["is_bonus"] else float(p["net_rate"]),
+            "is_bonus": p["is_bonus"],
+            "market": market,
+            "language": _str(getattr(order, "language_name", "")),
+            "start_date": _str(p["date_from"]),
+            "end_date": _str(p["date_to"]),
+        }
+        for p in plan
+    ]
+    warnings = ["The IO prints one NET package amount — entry grosses up by the agency commission."]
+    warnings.extend(getattr(order, "warnings", []) or [])
+    return {
+        "client": _str(getattr(order, "client", "")),
+        "agency": "Saeshe",
+        "estimate_number": _str(order.estimate_number),
+        "description": _str(getattr(order, "campaign", "")),
+        "markets": [market] if market else [],
+        "flight_start": _str(min(p["date_from"] for p in plan)) if plan else "",
+        "flight_end": _str(max(p["date_to"] for p in plan)) if plan else "",
+        "buyer": "Tess Tan",
+        "total_spots": sum(ln["total_spots"] for ln in lines),
+        "total_cost": round(float(order.net_total), 2),
+        "lines": lines,
+        "warnings": warnings,
+        "required_fields": [],
+        "rates_are_net": True,
+    }
+
+
 def _normalize_net_weekly(order, *, agency: str) -> dict:
     """Imprenta and Lexus (IW Group): the sheet quotes NET per spot and the parser
     stores it as ``rate_net`` / ``rate_gross`` with ``spots_by_week`` per line —
@@ -926,6 +981,7 @@ _DIRECT_DB_KEYS = {
     "CAFOB",
     "CBM",
     "GAUGER",
+    "SAESHE",
     "ILLOTTERY",
     "POP",
     "IWCCA",
@@ -987,6 +1043,7 @@ _DIRECT_DB_TESTED_KEYS = {
     "CAFOB",
     "CBM",
     "GAUGER",
+    "SAESHE",
     "ILLOTTERY",
     "POP",
     "IWCCA",
@@ -1250,6 +1307,8 @@ def _parse_order_detail(file_path: Path, order_type: str, user_inputs: dict | No
         result = _normalize_iwcca(raw)
     elif order_type == "GAUGER":
         result = _normalize_gauger(raw)
+    elif order_type == "SAESHE":
+        result = _normalize_saeshe(raw, user_inputs)
     elif order_type == "ILLOTTERY":
         result = _normalize_illottery(raw)
     elif order_type == "IMPRENTA":

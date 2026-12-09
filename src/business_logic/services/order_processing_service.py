@@ -165,6 +165,7 @@ class OrderProcessingService:
         OrderType.CAFOB: "_process_cafob_order",
         OrderType.CBM: "_process_cbm_order",
         OrderType.GAUGER: "_process_gauger_order",
+        OrderType.SAESHE: "_process_saeshe_order",
         OrderType.ILLOTTERY: "_process_illottery_order",
         OrderType.POP: "_process_pop_order",
         OrderType.IWCCA: "_process_iwcca_order",
@@ -224,6 +225,7 @@ class OrderProcessingService:
         OrderType.CAFOB,
         OrderType.CBM,
         OrderType.GAUGER,
+        OrderType.SAESHE,
         OrderType.ILLOTTERY,
         OrderType.POP,
         OrderType.IWCCA,
@@ -3356,6 +3358,42 @@ class OrderProcessingService:
                 success=False,
                 contracts=[],
                 order_type=OrderType.CBM,
+                error_message=error_detail,
+            )
+
+    def _process_saeshe_order(self, order: Order, shared_session=None) -> ProcessingResult:
+        """Process a Saeshe insertion order — one contract (NET package, grossed up)."""
+        inp = order.order_input if isinstance(order.order_input, dict) else {}
+        try:
+            from browser_automation.parsers.saeshe_parser import parse_saeshe
+            from browser_automation.saeshe_automation import run_saeshe_order
+
+            parsed = parse_saeshe(str(order.pdf_path))
+            results = run_saeshe_order(parsed, inp)  # list of (label, success)
+
+            contracts = [
+                Contract(contract_number=label, order_type=OrderType.SAESHE)
+                for label, ok in results
+                if ok
+            ]
+            if not contracts:
+                return ProcessingResult(
+                    success=False,
+                    contracts=[],
+                    order_type=OrderType.SAESHE,
+                    error_message="Saeshe processing failed — check output above",
+                )
+            return ProcessingResult(success=True, contracts=contracts, order_type=OrderType.SAESHE)
+
+        except Exception as exc:
+            import traceback
+
+            error_detail = f"Saeshe processing error: {exc}\n{traceback.format_exc()}"
+            print(f"\n✗ Saeshe processing failed: {exc}")
+            return ProcessingResult(
+                success=False,
+                contracts=[],
+                order_type=OrderType.SAESHE,
                 error_message=error_detail,
             )
 

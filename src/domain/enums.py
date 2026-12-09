@@ -63,6 +63,7 @@ class OrderType(Enum):
     CBM = "cbm"  # California Black Media — SOS campaign house proposal (ACoM: SOS) + optional CBM IO, NET, direct 404, LAX/SFO/CVC
     POP = "pop"  # Prince of Peace (Kwan Loong Oil) — house Sales Confirmation, direct 0%
     ILLOTTERY = "illottery"  # Illinois Lottery via Flowers Communications — house proposal PDF, GROSS, agency 353 @ 15%, CMP
+    SAESHE = "saeshe"  # Saeshe — "INSERTION ORDER (TV)" PDF, one NET package per order, agency 208 @ 15% (Cache Creek Casino 209, CVC, Calendar)
     GAUGER = "gauger"  # Gauger + Associates — NET "Broadcast Order" PDF, agency 262 @ 15% (Shea Homes, SFO)
     IWCCA = "iwcca"  # IW Group / Covered California — NET "TELEVISION ORDER" IO, agency 12 @ 15%
     VIDA = "vida"  # The Vida Agency — house proposal PDF (PSE, NET @ 0%) or xlsx (WA HBE, GROSS @ 15%), agency 260, SEA
@@ -183,6 +184,7 @@ KNOWN_AGENCY_KEYWORDS: list[str] = [
     "pulsar advertising",
     "american community media",
     "gauger + associates",
+    "saeshe",
     "flowers communications",
 ]
 """

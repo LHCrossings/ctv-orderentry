@@ -195,6 +195,10 @@ class OrderDetectionService:
         if self._is_illottery(first_page_text):
             return OrderType.ILLOTTERY
 
+        # Saeshe "INSERTION ORDER (TV)" (Cache Creek Casino; NET package, agency-keyed)
+        if self._is_saeshe(first_page_text):
+            return OrderType.SAESHE
+
         # Gauger + Associates "Broadcast Order" (NET IO, agency-keyed)
         if self._is_gauger(first_page_text):
             return OrderType.GAUGER
@@ -310,6 +314,12 @@ class OrderDetectionService:
         from browser_automation.parsers.illottery_parser import is_illottery_text
 
         return is_illottery_text(text)
+
+    def _is_saeshe(self, text: str) -> bool:
+        """Saeshe insertion order — agency-keyed (the form title plus the agency's name)."""
+        from browser_automation.parsers.saeshe_parser import is_saeshe_text
+
+        return is_saeshe_text(text)
 
     def _is_gauger(self, text: str) -> bool:
         """Gauger + Associates Broadcast Order — agency-keyed."""
@@ -1170,6 +1180,8 @@ def detect_from_filename(filename: str) -> OrderType:
         return OrderType.ILLOTTERY
     if "GAUGER" in name_upper:
         return OrderType.GAUGER
+    if "SAESHE" in name_upper:
+        return OrderType.SAESHE
     if "HPSJ" in name_upper or "HEALTH PLAN OF SAN JOAQUIN" in " ".join(name_upper.split()):
         return OrderType.HPSJ
     if "SAN MATEO COUNTY VOTER" in " ".join(name_upper.split()):

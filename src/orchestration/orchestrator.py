@@ -198,6 +198,11 @@ _INPUT_GATHERERS: dict[OrderType, tuple[str, str, str]] = {
         "gather_illottery_inputs",
         "Illinois Lottery / Flowers",
     ),
+    OrderType.SAESHE: (
+        "browser_automation.saeshe_automation",
+        "gather_saeshe_inputs",
+        "Saeshe / Cache Creek",
+    ),
     OrderType.GAUGER: (
         "browser_automation.gauger_automation",
         "gather_gauger_inputs",
