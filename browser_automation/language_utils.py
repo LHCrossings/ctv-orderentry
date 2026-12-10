@@ -134,7 +134,7 @@ def extract_language_from_program(program: str) -> str:
         ('Cantonese', ['cantonese']),
         ('Mandarin', ['mandarin']),
         ('Chinese', ['chinese']),
-        ('Filipino', ['filipino', 'tagalog']),
+        ('Filipino', ['filipino', 'filopino', 'tagalog']),  # 'Filopino': the 2027 TCAA IO's spelling
         ('Korean', ['korean']),
         ('Vietnamese', ['vietnamese']),
         ('Hmong', ['hmong']),

@@ -114,9 +114,16 @@ def prompt_for_bonus_lines(estimate: TCAAEstimate) -> dict[int, BonusLineInput]:
         print(f"    {len(ROS_OPTIONS) + 1}. Custom Entry")
         print()
         
+        # A bonus row that names its language ("Chinese ROS", 2027 layout) offers that
+        # language's ROS as the default; a row that names none (2026 "AV") has no default.
+        default_choice = ros_default_choice(line.program)
+        hint = f" [{default_choice} = {list(ROS_OPTIONS)[default_choice - 1]} ROS]" if default_choice else ""
+
         # Get choice
         while True:
-            choice = input(f"  Select option (1-{len(ROS_OPTIONS) + 1}): ").strip()
+            choice = input(f"  Select option (1-{len(ROS_OPTIONS) + 1}){hint}: ").strip()
+            if not choice and default_choice:
+                choice = str(default_choice)
             try:
                 choice_num = int(choice)
                 if 1 <= choice_num <= len(ROS_OPTIONS) + 1:
@@ -391,6 +398,15 @@ def _create_tcaa_contract_direct(
 # ============================================================================
 # MAIN PROCESSING FUNCTIONS
 # ============================================================================
+
+def ros_default_choice(program: str) -> Optional[int]:
+    """1-based ROS menu number for a bonus row whose program names a language, else None."""
+    if not program or "ROS" not in program.upper().split():
+        return None
+    language = extract_language_from_program(program)
+    names = list(ROS_OPTIONS)
+    return names.index(language) + 1 if language in names else None
+
 
 def empty_estimates(estimates) -> list:
     """Estimate numbers that parsed with no lines."""

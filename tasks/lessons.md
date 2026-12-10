@@ -3678,3 +3678,12 @@ and 10/26 ("run the gather the way the user will use it").
 2. A parse that yields an item with 0 lines is a parser miss: the gather refuses and names the
    item, and the processor refuses again. `0 line(s)` on a summary is a stop, not a row.
 3. A question with nothing to decide (0 bonus lines, 0 South Asian lines) is not asked.
+4. **Same order, the 0 lines:** the 2027 annual added an `Affil` column and put the show's
+   name on the data row (`CRTV Chinese`). The grid header test was the literal
+   `'Station Day DP Time Program'`, so every page returned `[]` with no error (the 8/7 DART
+   "map columns by header label" and 6/24 "detect by content" lessons, seen in TCAA). The
+   reader now finds the header by its labels, reads each row from the RIGHT (weeks, total,
+   rate), raises on a row it cannot read, and reconciles every page against its own
+   `Station Total` row (`tests/unit/test_tcaa_parser_layouts.py`; both layouts are fixtures,
+   the 2026 parse is unchanged). The automation reads languages with `language_utils`, not the
+   parser's copy of the function: a spelling fix ("Filopino") goes in the one the writer uses.
