@@ -1289,6 +1289,51 @@ EXEC web_sales_InsertContractLine
         """, [int(contract_id)])
         return [row[0] for row in cursor.fetchall()]
 
+    def keep_blocks_with_prefixes(self, line_id: int, prefixes) -> int:
+        """Remove from a line the program blocks whose name does not start with one of
+        `prefixes` ("M", "C", "Hm" ...; the part of the block name before " - ").
+
+        Etere loads every block in the line's days and time window, so a Chinese evening
+        line also gets the Hmong weekend show and a ROS line gets every language. Runs in
+        the caller's transaction. Removes nothing when `prefixes` is empty or when no
+        block of the line matches (a line is never left without blocks).
+
+        Returns the number of blocks removed.
+        """
+        wanted = {str(p).strip().upper() for p in (prefixes or []) if str(p).strip()}
+        if not wanted:
+            return 0
+        cursor = self._conn.cursor()
+        cursor.execute(
+            f"SELECT cf.ID_CONTRATTIFASCE, tb.Name FROM contrattifasce cf "
+            f"LEFT JOIN traffic_block tb ON tb.ID_TrafficBlock = cf.ID_FASCE "
+            f"WHERE cf.ID_CONTRATTIRIGHE = {self._ph}",
+            (int(line_id),),
+        )
+        rows = [(int(r[0]), r[1] or "") for r in cursor.fetchall()]
+
+        def prefix(name: str) -> str:
+            m = re.match(r"\s*([A-Za-z]+)\s*-", name)
+            return m.group(1).upper() if m else ""
+
+        drop = [cf_id for cf_id, name in rows if prefix(name) not in wanted]
+        if not drop:
+            return 0
+        if len(drop) == len(rows):
+            print(
+                f"[BLOCKS] line {line_id}: no block starts with {sorted(wanted)}; "
+                f"all {len(rows)} blocks are kept"
+            )
+            return 0
+        for i in range(0, len(drop), 500):
+            chunk = drop[i : i + 500]
+            cursor.execute(
+                f"DELETE FROM contrattifasce WHERE ID_CONTRATTIFASCE IN "
+                f"({','.join([self._ph] * len(chunk))})",
+                tuple(chunk),
+            )
+        return len(drop)
+
     def assign_blocks_for_existing_line(self, line_id: int) -> int:
         """
         Assign blocks to a line that already exists in CONTRATTIRIGHE.

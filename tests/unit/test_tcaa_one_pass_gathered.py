@@ -106,3 +106,76 @@ def test_the_header_carries_the_estimate_number_as_customer_order_ref():
 
     body = inspect.getsource(ta._create_tcaa_contract_direct)
     assert "customer_order_ref=str(estimate.estimate_number)" in body
+
+
+class _Cur:
+    def __init__(self, rows):
+        self.rows, self.deleted = rows, []
+
+    def execute(self, sql, params=()):
+        if sql.lstrip().startswith("DELETE"):
+            self.deleted.extend(params)
+
+    def fetchall(self):
+        return self.rows
+
+
+class _Conn:
+    def __init__(self, rows):
+        self.cur = _Cur(rows)
+
+    def cursor(self):
+        return self.cur
+
+
+def _client(rows):
+    from browser_automation.etere_direct_client import EtereDirectClient
+
+    c = EtereDirectClient.__new__(EtereDirectClient)
+    c._conn, c._ph = _Conn(rows), "%s"
+    return c
+
+
+_BLOCKS = [
+    (1, "M - Mandarin News"),
+    (2, "C - Cantonese Drama"),
+    (3, "Hm - Hmong Report REV"),
+    (4, "K- Korean Drama Saturday"),
+]
+
+
+def test_a_chinese_line_keeps_only_mandarin_and_cantonese_blocks():
+    """Lee 12/10/2026: he deleted the Hmong show from every Chinese and Filipino line by hand."""
+    c = _client(_BLOCKS)
+    assert c.keep_blocks_with_prefixes(89487, ta.block_prefixes_for("Chinese")) == 2
+    assert c._conn.cur.deleted == [3, 4]
+
+
+def test_a_block_name_with_no_space_before_the_dash_counts_for_its_language():
+    c = _client(_BLOCKS)
+    assert c.keep_blocks_with_prefixes(1, ta.block_prefixes_for("Korean")) == 3
+    assert 4 not in c._conn.cur.deleted
+
+
+def test_a_line_is_never_left_without_blocks_and_an_unknown_language_removes_nothing():
+    c = _client(_BLOCKS)
+    assert c.keep_blocks_with_prefixes(1, ["P"]) == 0  # Punjabi chosen, no P block in the window
+    assert c.keep_blocks_with_prefixes(1, ta.block_prefixes_for("Unknown")) == 0
+    assert c._conn.cur.deleted == []
+
+
+def test_south_asian_follows_the_hindi_punjabi_answer():
+    class _In:
+        hindi_punjabi_both = "Hindi"
+
+    assert ta.block_prefixes_for("South Asian", _In()) == ["SA"]
+    assert ta.block_prefixes_for("South Asian") == ["SA", "P"]
+
+
+def test_every_tcaa_line_is_trimmed_to_its_language_as_it_is_written():
+    import inspect
+
+    body = inspect.getsource(ta._create_tcaa_contract_direct)
+    assert "keep_blocks_with_prefixes(" in body and body.index(
+        "keep_blocks_with_prefixes("
+    ) < body.index("conn.commit()")

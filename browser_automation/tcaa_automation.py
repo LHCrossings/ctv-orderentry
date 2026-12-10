@@ -29,7 +29,10 @@ from parsers.tcaa_parser import (
 )
 
 from browser_automation.etere_client import EtereClient
-from browser_automation.language_utils import extract_language_from_program
+from browser_automation.language_utils import (
+    extract_language_from_program,
+    get_language_block_prefixes,
+)
 from browser_automation.ros_definitions import ROS_SCHEDULES
 
 # ============================================================================
@@ -358,7 +361,7 @@ def _create_tcaa_contract_direct(
                 total_spots = spw * rng['weeks']
                 print(f"    [{line_count}] {rng['start_date']}–{rng['end_date']} spw={spw} total={total_spots}")
 
-                client.add_contract_line(
+                line_id = client.add_contract_line(
                     market="SEA",
                     days=adjusted_days,
                     time_range=time_range,
@@ -374,6 +377,13 @@ def _create_tcaa_contract_direct(
                     separation_intervals=separation_intervals,
                     contract_id=contract_id,
                 )
+                # Only the line's own language stays: a Chinese line keeps M and C
+                # blocks, not the Hmong show in the same window (Lee 12/10/2026).
+                removed = client.keep_blocks_with_prefixes(
+                    line_id, block_prefixes_for(language, bonus_inputs.get(line_idx))
+                )
+                if removed:
+                    print(f"        {removed} block(s) of other languages removed")
 
         conn.commit()
         conn.close()
@@ -396,6 +406,12 @@ def _create_tcaa_contract_direct(
 # ============================================================================
 # MAIN PROCESSING FUNCTIONS
 # ============================================================================
+
+def block_prefixes_for(language: str, line_input=None) -> list:
+    """Block name prefixes a line of `language` keeps. For South Asian the answer to the
+    Hindi / Punjabi / Both question decides (SA, P, or both)."""
+    return get_language_block_prefixes(language, getattr(line_input, "hindi_punjabi_both", None))
+
 
 def line_ranges(line, estimate) -> list:
     """Date ranges for one line, from the grid's own WEEK COLUMNS. The flight dates are
