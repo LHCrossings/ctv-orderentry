@@ -3655,3 +3655,26 @@ year-less strings (flight END's year for every week: "Dec 28" -> 12/28/2027). Sa
 3. Repair pattern (nothing placed): re-parse with the fixed parser, match the contract's lines
    to the plan one for one, write all four date columns, reload blocks, rebuild day revenue
    (`scripts/repair_daviselen_toyota_2701_dates.py`).
+
+## A Gather That Asks "Which Estimates" and a Processor That Asks It Again Are Two Owners of One Answer — the Handler Makes ONE Call With the Gathered Dict, and an Estimate With 0 Lines Refuses at the Gather
+
+**Session:** Lee, TCAA Toyota Asian Cable 2027, 12 estimates — "I say yes, then it asks me the same set of questions for the next estimate" (2026-12-10)
+
+**Rule:** `gather_tcaa_inputs` collected the selection, code prefix, description and separation;
+`_process_tcaa_order` then called `process_tcaa_order` once PER estimate with that estimate's
+code, and the automation (written for the pre-gather CLI) offered "process ALL estimates
+together?" inside every call. A yes entered all twelve under the first estimate's code
+(`TCAA Toyota 10111`, `...*` to eleven asterisks, contracts 3302-3313), asked separation a
+second time (the gathered 10/0/0 was never passed), and the loop then started over for
+estimate 2. Worse, the gather had printed `0 line(s)` for all twelve estimates and went on:
+twelve empty contracts. Same family as 10/15 ("a renamed parameter was fixed at one handler")
+and 10/26 ("run the gather the way the user will use it").
+
+**How to apply:**
+1. A value asked at the gather is passed to the processor (`pre_gathered_inputs`), and the
+   processor asks nothing the dict answers (`tests/unit/test_tcaa_one_pass_gathered.py` makes
+   `input()` raise). A handler never loops over a multi-item selection around a function that
+   can itself process the whole selection.
+2. A parse that yields an item with 0 lines is a parser miss: the gather refuses and names the
+   item, and the processor refuses again. `0 line(s)` on a summary is a stop, not a row.
+3. A question with nothing to decide (0 bonus lines, 0 South Asian lines) is not asked.

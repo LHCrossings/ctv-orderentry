@@ -954,21 +954,25 @@ class OrderProcessingService:
             code_prefix = inp.get("order_code_prefix") if isinstance(inp, dict) else None
             shared_desc = inp.get("description") if isinstance(inp, dict) else None
 
-            if selected_estimates:
-                contracts, all_ok = [], True
-                for est_num in selected_estimates:
-                    per_est_code = f"{code_prefix} {est_num}" if code_prefix else None
-                    ok = self._tcaa_processor["process"](
-                        pdf_path=str(order.pdf_path),
-                        estimate_number=est_num,
-                        order_code=per_est_code,
-                        description=shared_desc,
-                    )
-                    if ok:
-                        label = per_est_code or f"TCAA-{est_num}"
-                        contracts.append(Contract(contract_number=label, order_type=OrderType.TCAA))
-                    else:
-                        all_ok = False
+            if isinstance(inp, dict) and inp.get("selected_estimates"):
+                # ONE call for the whole selection, with the gathered answers. A call per
+                # estimate asked "process ALL estimates together?" each time, and a yes
+                # entered all twelve under the first estimate's code (3302-3313, 12/10).
+                all_ok = self._tcaa_processor["process"](
+                    pdf_path=str(order.pdf_path),
+                    pre_gathered_inputs=inp,
+                )
+                contracts = (
+                    [
+                        Contract(
+                            contract_number=f"{code_prefix} {n}" if code_prefix else f"TCAA-{n}",
+                            order_type=OrderType.TCAA,
+                        )
+                        for n in selected_estimates
+                    ]
+                    if all_ok
+                    else []
+                )
                 return ProcessingResult(
                     success=all_ok,
                     contracts=contracts,
@@ -978,10 +982,10 @@ class OrderProcessingService:
                     else "One or more TCAA estimates failed — check output",
                 )
             else:
-                # No estimate filter — process all
+                # No gathered selection: the order's own estimate, else the whole PDF
                 success = self._tcaa_processor["process"](
                     pdf_path=str(order.pdf_path),
-                    estimate_number=None,
+                    estimate_number=order.estimate_number or None,
                     order_code=code_prefix,
                     description=shared_desc,
                 )

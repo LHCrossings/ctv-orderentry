@@ -392,6 +392,28 @@ def _create_tcaa_contract_direct(
 # MAIN PROCESSING FUNCTIONS
 # ============================================================================
 
+def empty_estimates(estimates) -> list:
+    """Estimate numbers that parsed with no lines."""
+    return [est.estimate_number for est in estimates if not getattr(est, "lines", None)]
+
+
+def names_for_estimate(estimate_number, gathered: dict, order_code=None, description=None):
+    """(code, description) for ONE estimate. The gather asks for a code PREFIX and a
+    description shared by every estimate; each contract carries its own estimate number
+    (`TCAA Toyota 9716` / `Toyota SEA Est 9716`). Without gathered answers the caller's
+    values are used as given."""
+    prefix = (gathered or {}).get("order_code_prefix")
+    if not prefix:
+        return order_code, description
+    code = f"{prefix} {estimate_number}"
+    shared = (gathered.get("description") or "").strip()
+    if not shared:
+        return code, None
+    if str(estimate_number) in shared:
+        return code, shared
+    return code, f"{shared} Est {estimate_number}"
+
+
 def gather_tcaa_inputs(pdf_path: str) -> Optional[dict]:
     """Collect TCAA inputs upfront: show all estimates and ask which to process."""
     try:
@@ -429,6 +451,13 @@ def gather_tcaa_inputs(pdf_path: str) -> Optional[dict]:
 
     print(f"\n  ✓ Will process: {', '.join(selected)}")
 
+    empty = empty_estimates([est for est in all_estimates if est.estimate_number in selected])
+    if empty:
+        print(f"\n  ✗ No lines were read for estimate(s) {', '.join(empty)}. The order is not "
+              f"entered: a contract with no lines is never right. The parser needs a fix "
+              f"for this layout.")
+        return None
+
     # Contract code prefix — estimate number appended per contract
     default_prefix = "TCAA Toyota"
     raw_prefix = input(f"\n  Contract code prefix [{default_prefix}]: ").strip()
@@ -450,10 +479,16 @@ def process_tcaa_order(
     pdf_path: str,
     estimate_number: Optional[str] = None,
     order_code: Optional[str] = None,
-    description: Optional[str] = None
+    description: Optional[str] = None,
+    pre_gathered_inputs: Optional[dict] = None,
 ) -> bool:
     """
     Process TCAA order PDF - create contracts in Etere via direct DB.
+
+    pre_gathered_inputs (the dict gather_tcaa_inputs returned, after the orchestrator's
+    separation confirm) answers everything the gather already asked: which estimates,
+    the code prefix, the description and the separation. With it this function makes ONE
+    pass over the selected estimates and asks none of those questions again.
 
     Args:
         pdf_path: Path to the TCAA PDF
@@ -489,8 +524,19 @@ def process_tcaa_order(
     except Exception as e:
         print(f"Warning: Could not detect separation from PDF: {e}")
     
-    # Filter to selected estimate if specified
-    if estimate_number:
+    gathered = pre_gathered_inputs or {}
+    selected = [str(n) for n in (gathered.get("selected_estimates") or [])]
+
+    # Filter to the gathered selection, else to the one estimate named
+    if selected:
+        by_number = {est.estimate_number: est for est in all_estimates}
+        missing = [n for n in selected if n not in by_number]
+        if missing:
+            print(f"✗ Estimate(s) {', '.join(missing)} not found in PDF")
+            return False
+        estimates = [by_number[n] for n in selected]
+        print(f"✓ Will process {len(estimates)} estimate(s): {', '.join(selected)}\n")
+    elif estimate_number:
         estimates = [est for est in all_estimates if est.estimate_number == estimate_number]
         if not estimates:
             print(f"✗ Estimate {estimate_number} not found in PDF")
@@ -590,6 +636,12 @@ def process_tcaa_order(
         else:
             print(f"\n✓ Will process all {len(estimates)} estimates in batch mode\n")
     
+    empty = empty_estimates(estimates)
+    if empty:
+        print(f"✗ No lines were read for estimate(s) {', '.join(empty)}. "
+              f"A contract with no lines is never entered; nothing was written.")
+        return False
+
     # Gather bonus line inputs upfront
     print(f"{'='*70}")
     print("ANALYZING ESTIMATES FOR BATCH PROCESSING")
@@ -619,7 +671,10 @@ def process_tcaa_order(
             print("  1. Apply same setup to ALL estimates (recommended)")
             print("  2. Configure each estimate individually")
             
-            batch_bonus = input("\nSelect option (1-2) [default: 1]: ").strip() or "1"
+            if bonus_patterns[0] == (0, 0):
+                batch_bonus = "1"  # nothing to configure; do not ask
+            else:
+                batch_bonus = input("\nSelect option (1-2) [default: 1]: ").strip() or "1"
             
             if batch_bonus == "1":
                 # Configure once, apply to all
@@ -672,7 +727,11 @@ def process_tcaa_order(
     from separation_utils import confirm_separation_intervals
     
     # Check if we should offer batch mode for separation
-    if len(estimates) > 1:
+    if gathered.get("separation") is not None:
+        separation_intervals = tuple(gathered["separation"])
+        print(f"✓ Separation from the gather: {separation_intervals} (the PDF states "
+              f"{detected_separation if detected_separation is not None else 'none'})")
+    elif len(estimates) > 1:
         print(f"Found {len(estimates)} estimates in this order")
         
         if detected_separation is not None:
@@ -721,8 +780,11 @@ def process_tcaa_order(
     success_count = 0
     for estimate in estimates:
         bonus_inputs = all_bonus_inputs[estimate.estimate_number]
+        est_code, est_description = names_for_estimate(
+            estimate.estimate_number, gathered, order_code, description
+        )
         contract_id = _create_tcaa_contract_direct(
-            estimate, bonus_inputs, separation_intervals, order_code, description
+            estimate, bonus_inputs, separation_intervals, est_code, est_description
         )
         if contract_id:
             success_count += 1
