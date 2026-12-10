@@ -90,6 +90,8 @@ def parse_daviselen_pdf(pdf_path: str) -> DaviselenOrder:
         header_page2 = _extract_schedule_header(schedule_text)
         week_dates = _extract_week_dates(schedule_text)
         
+        _check_week_dates(week_dates, header_page2['flight_start'], header_page2['flight_end'])
+
         # Use positional extraction to handle zeros correctly
         lines = _extract_lines_with_positions(pdf_path, len(week_dates))
         
@@ -118,6 +120,24 @@ def parse_daviselen_pdf(pdf_path: str) -> DaviselenOrder:
             product_code=header_page2.get('product_code'),
             estimate_detail=header_page2.get('estimate_detail')
         )
+
+
+def _check_week_dates(week_dates: List[str], flight_start: str, flight_end: str) -> None:
+    """Every week column is inside the order's own PERIOD and later than the one before it.
+    A column outside the period is a date the parser got wrong; refuse the order."""
+    start = datetime.strptime(flight_start, '%m/%d/%Y')
+    end = datetime.strptime(flight_end, '%m/%d/%Y')
+    previous = None
+    for text in week_dates:
+        week = datetime.strptime(text, '%m/%d/%Y')
+        if not start <= week <= end:
+            raise ValueError(
+                f"Daviselen: week column {text} is outside the order period "
+                f"{flight_start} - {flight_end}"
+            )
+        if previous is not None and week <= previous:
+            raise ValueError(f"Daviselen: week column {text} is not after the column before it")
+        previous = week
 
 
 def _extract_page1_header(text: str) -> Dict[str, str]:
@@ -291,6 +311,7 @@ def _extract_week_dates(text: str) -> List[str]:
     period_match = re.search(r'PERIOD FROM\s+[A-Z]+\d+/(\d+)', text)
     year = f"20{period_match.group(1)}" if period_match else "2026"
     
+    previous = None
     # Combine months and days
     for month_name, day in zip(months, days):
         # Convert month name to number
@@ -308,10 +329,16 @@ def _extract_week_dates(text: str) -> List[str]:
         # Validate and format
         try:
             dt = datetime.strptime(full_date, '%m/%d/%Y')
-            week_dates.append(dt.strftime('%m/%d/%Y'))
         except ValueError:
             continue
-    
+        # The period line gives the year of the FIRST column only. Columns ascend, so a
+        # column that reads earlier than the one before it is in the next year
+        # (DEC28/26 ... JAN04 is 2027; contracts 3296-3299 entered January as 2026).
+        if previous is not None and dt <= previous:
+            dt = dt.replace(year=dt.year + 1)
+        previous = dt
+        week_dates.append(dt.strftime('%m/%d/%Y'))
+
     return week_dates
 
 

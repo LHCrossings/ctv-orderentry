@@ -3631,3 +3631,27 @@ put 7 more there. Spot totals and money matched the IO, so no reconciliation cou
 2. A check on totals cannot see a date error; the gather preview must show each line's dates
    beside the IO's week columns, and a line that ends after the last column's week is a stop.
 3. When a flight header and the week grid disagree on the last week, the grid is the order.
+
+## A Period Line Dates Only the FIRST Week Column — Every Later Column Earns Its Year From Its Place in the Row; a Line That Ends Before It Starts Must Refuse at Entry
+
+**Session:** Lee, Daviselen Toyota 1776-1779 (contracts 3296-3299) — "it entered 2026 end dates so nothing is really placing right" (2026-12-10)
+
+**Rule:** `_extract_week_dates` read the year from `PERIOD FROM DEC28/26` and gave it to every
+week column, so the JAN columns of a DEC28/26 - JAN31/27 flight became January 2026. Thirty of
+33 lines entered with an end before their start (12/28/2026 -> 1/31/2026) or wholly in January
+2026; no blocks loaded, no day revenue was written, nothing could place. Spot counts and money
+matched the IO, so no reconciliation saw it. It was the first Daviselen flight to cross New
+Year since the parser was written. The shared `consolidate_weeks` had the mirror fault for
+year-less strings (flight END's year for every week: "Dec 28" -> 12/28/2027). Same family as
+9/29 EQC ("a week-start ascends in time") and 11/30 ("a check on totals cannot see a date error").
+
+**How to apply:**
+1. A year-less week column is dated by its POSITION: columns ascend, so one that reads earlier
+   than the column before it is in the next year; a year-less week that lands after the flight
+   end is in the year before. Then assert every week is inside the order's own period and
+   refuse otherwise (`_check_week_dates`, `tests/unit/test_daviselen_week_years.py`).
+2. Every December, grep the parsers for a single-year assumption (`year =`, `20{`) before the
+   first January order arrives; fixture a cross-year order for each layout family.
+3. Repair pattern (nothing placed): re-parse with the fixed parser, match the contract's lines
+   to the plan one for one, write all four date columns, reload blocks, rebuild day revenue
+   (`scripts/repair_daviselen_toyota_2701_dates.py`).

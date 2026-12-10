@@ -1621,9 +1621,13 @@ class EtereClient:
                 if len(parts) == 2 and parts[0] in month_map:
                     m = month_map[parts[0]]
                     d = int(parts[1])
-                    # Year-crossing: if the date is before Jan 01 of flight_end year,
-                    # use year+1 (unlikely but defensive).
-                    parsed_dates.append(date(year, m, d))
+                    # A year-less week takes the flight END's year. A week start is never
+                    # after the flight end, so one that lands there is in the year before
+                    # (flight 12/28/2026 - 1/31/2027: "Dec 28" is 2026).
+                    week = date(year, m, d)
+                    if week > datetime.strptime(flight_end, '%m/%d/%Y').date():
+                        week = date(year - 1, m, d)
+                    parsed_dates.append(week)
                     filtered_spots.append(spot)
                 else:
                     # Try MM/DD/YYYY
