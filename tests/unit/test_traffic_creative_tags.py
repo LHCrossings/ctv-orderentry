@@ -4,7 +4,6 @@ Etere spot each tag is (Lee 12/10/2026)."""
 import sys
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[2]
 for _p in (ROOT / "src", ROOT, ROOT / "browser_automation"):
     if str(_p) not in sys.path:
