@@ -312,6 +312,8 @@ def _create_tcaa_contract_direct(
             contract_end_date=_parse_date(estimate.flight_end),
             billing_type="agency",
             note=notes_cpe,
+            # Customer Order Ref = the estimate number (the 2026 shape, '9706'; Lee 12/10/2026)
+            customer_order_ref=str(estimate.estimate_number),
             allow_rename=True,
         )
         print(f"[TCAA DIRECT] ✓ Contract ID={contract_id} ({contract_code})")

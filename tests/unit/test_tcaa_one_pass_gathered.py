@@ -98,3 +98,11 @@ def test_the_handler_makes_one_call_for_a_gathered_selection():
     body = inspect.getsource(OrderProcessingService._process_tcaa_order)
     assert "pre_gathered_inputs=inp" in body
     assert "for est_num in selected_estimates" not in body
+
+
+def test_the_header_carries_the_estimate_number_as_customer_order_ref():
+    """Lee filled it by hand on twelve contracts (3314-3325, 12/10/2026)."""
+    import inspect
+
+    body = inspect.getsource(ta._create_tcaa_contract_direct)
+    assert "customer_order_ref=str(estimate.estimate_number)" in body
