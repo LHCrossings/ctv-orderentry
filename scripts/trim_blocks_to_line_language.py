@@ -13,7 +13,6 @@ blocks, so run this again after such a change.
     uv run python3 scripts/trim_blocks_to_line_language.py 3314-3325 --apply
 """
 
-import re
 import sys
 from collections import Counter
 from datetime import datetime
@@ -21,16 +20,13 @@ from pathlib import Path
 
 sys.path[:0] = [".", "src"]
 
-_PREFIX = re.compile(r"\s*([A-Za-z]+)\s*-")
 
-
-def block_prefix(name: str) -> str:
-    m = _PREFIX.match(name or "")
-    return m.group(1) if m else ""
+from browser_automation.block_language_trim import block_prefix, prefixes_for_code  # noqa: E402
 
 
 def keeps(lang: str, block_name: str) -> bool:
-    return block_prefix(block_name) in {x.strip() for x in (lang or "").split("/") if x.strip()}
+    wanted = prefixes_for_code(lang)
+    return not wanted or block_prefix(block_name) in wanted
 
 
 def _contract_ids(arg: str) -> list[int]:
@@ -80,9 +76,6 @@ def main(argv):
     doomed, skipped = [], []
     for lid, ln in lines.items():
         if not ln["drop"]:
-            continue
-        if not ln["lang"] or "?" in ln["lang"]:
-            skipped.append((ln["cid"], lid, ln["desc"], "no cataloged language"))
             continue
         if not ln["keep"]:
             skipped.append(

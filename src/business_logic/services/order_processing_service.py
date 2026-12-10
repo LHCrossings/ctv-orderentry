@@ -384,6 +384,7 @@ class OrderProcessingService:
 
         enriched = self._enrich_results(results)
         self._catalog_line_languages(enriched, order_groups)
+        self._trim_blocks_to_line_languages(enriched)
         self._write_backwrite_manifests(order_groups, enriched)
         return enriched
 
@@ -546,6 +547,7 @@ class OrderProcessingService:
 
         enriched = self._enrich_results(results)
         self._catalog_line_languages(enriched, order_groups)
+        self._trim_blocks_to_line_languages(enriched)
         self._write_backwrite_manifests(order_groups, enriched)
         return enriched
 
@@ -690,6 +692,61 @@ class OrderProcessingService:
             print("\n[LANGUAGE] Skipped — remaining lines can be verified at backwrite time")
         except Exception as exc:  # noqa: BLE001 - catalog must never fail the entry
             print(f"[LANGUAGE] WARNING: language catalog pass failed: {exc}")
+
+    @staticmethod
+    def _trim_blocks_to_line_languages(results: list["ProcessingResult"]) -> None:
+        """Universal pass after the language catalog: each line keeps only the program
+        blocks of its own language (browser_automation/block_language_trim.py). The
+        removals are listed and the operator confirms per contract. A line with no
+        single language keeps every block. Interactive only; never fails the entry.
+        """
+        import sys
+
+        if not sys.stdin.isatty():
+            return
+        contract_ids = [
+            c.etere_id for r in results if r and r.success for c in r.contracts if c.etere_id
+        ]
+        if not contract_ids:
+            return
+        try:
+            from browser_automation.block_language_trim import (
+                apply_plan,
+                describe,
+                plan_contract,
+            )
+            from browser_automation.etere_direct_client import connect as _db_connect
+
+            with _db_connect() as conn:
+                cur = conn.cursor()
+                answer_all = None
+                for cid in dict.fromkeys(contract_ids):
+                    plan = plan_contract(cur, int(cid))
+                    if not plan:
+                        continue
+                    print(f"\n[BLOCKS] Contract ID {cid}: blocks of another language than the line")
+                    for text in describe(plan):
+                        print(f"  {text}")
+                    if answer_all is None:
+                        raw = input(
+                            "  Remove them? [Y/n, 'all' = yes for every contract]: "
+                        ).strip().lower()
+                        if raw == "all":
+                            answer_all = True
+                        go = raw in ("", "y", "yes", "all")
+                    else:
+                        go = answer_all
+                    if not go:
+                        conn.rollback()
+                        print("[BLOCKS] Left as loaded")
+                        continue
+                    removed = apply_plan(cur, plan)
+                    conn.commit()
+                    print(f"[BLOCKS] ✓ {removed} block(s) removed on {len(plan)} line(s)")
+        except (KeyboardInterrupt, EOFError):
+            print("\n[BLOCKS] Skipped — the blocks stay as Etere loaded them")
+        except Exception as exc:  # noqa: BLE001 - the trim must never fail the entry
+            print(f"[BLOCKS] WARNING: block trim pass failed: {exc}")
 
     @staticmethod
     def _write_backwrite_manifests(
