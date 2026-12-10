@@ -24,6 +24,7 @@ Conventions (Lee 2026-12-09; oracles 2338 `Saeshe CC 2601 C`, 2339 `Saeshe CC 26
 
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 from typing import Optional
 
@@ -80,20 +81,43 @@ def days_label(days) -> str:
 # ─── Planner (single source of truth for preview AND writer) ─────────────────
 
 
-def _clipped_weeks(order: SaesheOrder, kind: str, start_from: date) -> list[tuple[date, list[int]]]:
+def creative_tag(order: SaesheOrder, creative: str) -> str:
+    """'C1' for '... (Creative #1)': the IO's own number, else the creative's place in the IO."""
+    m = re.search(r"Creative\s*#?\s*(\d+)", creative or "", re.IGNORECASE)
+    if m:
+        return f"C{int(m.group(1))}"
+    return f"C{order.creatives.index(creative) + 1}"
+
+
+def _creative_weeks(order: SaesheOrder, kind: str, creative: str, start_from: date):
+    """(monday, 7 day cells) per week for one creative; days before the start are dropped."""
     out = []
     for w in order.weeks:
-        counts = [c if d >= start_from else 0 for d, c in zip(w.dates, w.day_counts(kind))]
-        out.append((w.monday, counts))
+        cells = [0] * 7
+        for r in w.rows:
+            if r.kind == kind and r.creative == creative:
+                for i, (d, c) in enumerate(zip(w.dates, r.counts)):
+                    if d >= start_from:
+                        cells[i] += c
+        out.append((w.monday, cells))
     return out
 
 
 def line_plan(order: SaesheOrder, start_from: date, fee_pct: float) -> list[dict]:
+    """Lines as entered (Lee 12/10/2026).
+
+    PAID: one line per creative, per daypart, per WEEK; consecutive weeks join only when
+    their day cells are the same. Etere's scheduler places the daily maximum every day
+    until a line is full, so one line over the flight ran out of spots before the end of
+    the order (3326: 98 spots, max 4/day). A week's line holds that week's spots.
+    BONUS: the IO's own days, per creative.
+    Every description ends with the creative tag (C1, C2 ...), so traffic is per line.
+    """
     rate = spot_rate(order.net_total, fee_pct, order.paid_spots)
     net_rate = order.net_total / order.paid_spots
     plan: list[dict] = []
 
-    def add(kind, seg, days, d_from, d_to, total, per_week, max_daily):
+    def add(kind, tag, seg, days, d_from, d_to, total, per_week, max_daily):
         label = days_label(days)
         t_from, t_to = EtereClient.parse_time_range(seg.time)
         bits = parse_day_bits(label)
@@ -102,13 +126,14 @@ def line_plan(order: SaesheOrder, start_from: date, fee_pct: float) -> list[dict
         if len(got) != len(want):
             raise ValueError(f"day pattern {label!r} did not parse to {sorted(want)}")
         desc = (
-            f"{label} {order.language_name}"
+            f"{label} {order.language_name} {tag}"
             if kind == "paid"
-            else f"BNS {label} {order.language_name} ROS"
+            else f"BNS {label} {order.language_name} ROS {tag}"
         )
         plan.append(
             {
                 "kind": kind,
+                "creative": tag,
                 "days": label,
                 "time_range": f"{t_from}-{t_to}",
                 "description": desc[:60],
@@ -125,70 +150,83 @@ def line_plan(order: SaesheOrder, start_from: date, fee_pct: float) -> list[dict
             }
         )
 
-    # paid: one line per daypart over each unbroken run of weeks
-    paid_weeks = _clipped_weeks(order, "paid", start_from)
-    for seg in order.segments:
-        run: list[tuple[date, list[int]]] = []
+    week = timedelta(days=7)
+    runs: list[dict] = []
+    for creative in order.creatives:
+        tag = creative_tag(order, creative)
 
-        def flush():
-            if not run:
-                return
-            cells = [(mon + timedelta(days=i), i, c[i]) for mon, c in run for i in seg.days if c[i]]
-            add(
-                "paid",
-                seg,
-                {i for _, i, _ in cells},
-                min(d for d, _, _ in cells),
-                max(d for d, _, _ in cells),
-                sum(c for _, _, c in cells),
-                0,
-                max(c for _, _, c in cells),
-            )
-            run.clear()
-
-        for mon, counts in paid_weeks:
-            has = any(counts[i] for i in seg.days)
-            if has and run and mon - run[-1][0] != timedelta(days=7):
-                flush()
-            if has:
-                run.append((mon, counts))
-            else:
-                flush()
-        flush()
-
-    # bonus: the IO's own days. (daypart, days, count) per week; equal neighbours merge
-    open_lines: dict[tuple, dict] = {}
-    done: list[dict] = []
-    for mon, counts in _clipped_weeks(order, "bonus", start_from):
-        keys = set()
+        # paid: a run of consecutive weeks with the same day cells
+        paid_weeks = _creative_weeks(order, "paid", creative, start_from)
         for si, seg in enumerate(order.segments):
-            by_count: dict[int, list[int]] = {}
-            for i in seg.days:
-                if counts[i]:
-                    by_count.setdefault(counts[i], []).append(i)
-            for count, days in by_count.items():
-                keys.add((si, tuple(days), count))
-        for key in list(open_lines):
-            if key not in keys or mon - open_lines[key]["last"] != timedelta(days=7):
-                done.append(open_lines.pop(key))
-        for key in sorted(keys):
-            if key in open_lines:
-                open_lines[key]["last"] = mon
-                open_lines[key]["weeks"] += 1
-            else:
-                open_lines[key] = {"key": key, "first": mon, "last": mon, "weeks": 1}
-    done.extend(open_lines.values())
-    for b in sorted(done, key=lambda b: (b["first"], b["key"])):
-        si, days, count = b["key"]
+            run = None
+            for mon, counts in paid_weeks:
+                cells = tuple(counts[i] if i in seg.days else 0 for i in range(7))
+                if not any(cells):
+                    run = None
+                    continue
+                if run and run["cells"] == cells and mon - run["last"] == week:
+                    run["last"] = mon
+                    run["weeks"] += 1
+                    continue
+                run = {
+                    "kind": "paid",
+                    "tag": tag,
+                    "si": si,
+                    "cells": cells,
+                    "first": mon,
+                    "last": mon,
+                    "weeks": 1,
+                }
+                runs.append(run)
+
+        # bonus: the IO's own days. (daypart, days, count) per week; equal neighbours merge
+        open_lines: dict[tuple, dict] = {}
+        for mon, counts in _creative_weeks(order, "bonus", creative, start_from):
+            keys = set()
+            for si, seg in enumerate(order.segments):
+                by_count: dict[int, list[int]] = {}
+                for i in seg.days:
+                    if counts[i]:
+                        by_count.setdefault(counts[i], []).append(i)
+                for count, days in by_count.items():
+                    keys.add((si, tuple(days), count))
+            for key in list(open_lines):
+                if key not in keys or mon - open_lines[key]["last"] != week:
+                    del open_lines[key]
+            for key in sorted(keys):
+                if key in open_lines:
+                    open_lines[key]["last"] = mon
+                    open_lines[key]["weeks"] += 1
+                else:
+                    si, days, count = key
+                    cells = tuple(count if i in days else 0 for i in range(7))
+                    open_lines[key] = {
+                        "kind": "bonus",
+                        "tag": tag,
+                        "si": si,
+                        "cells": cells,
+                        "first": mon,
+                        "last": mon,
+                        "weeks": 1,
+                    }
+                    runs.append(open_lines[key])
+
+    # paid lines first, each group in date order, then by creative and daypart
+    for r in sorted(
+        runs, key=lambda r: (r["kind"] != "paid", r["first"], r["tag"], r["si"], r["cells"])
+    ):
+        days = [i for i in range(7) if r["cells"][i]]
+        per_week = sum(r["cells"])
         add(
-            "bonus",
-            order.segments[si],
+            r["kind"],
+            r["tag"],
+            order.segments[r["si"]],
             days,
-            b["first"] + timedelta(days=days[0]),
-            b["last"] + timedelta(days=days[-1]),
-            count * len(days) * b["weeks"],
-            count * len(days),
-            count,
+            r["first"] + timedelta(days=days[0]),
+            r["last"] + timedelta(days=days[-1]),
+            per_week * r["weeks"],
+            per_week,
+            max(r["cells"]),
         )
     return plan
 

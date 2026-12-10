@@ -162,41 +162,75 @@ def test_spot_rate_is_the_grossed_up_package_over_the_paid_spots(chinese, viet, 
     assert sa.spot_rate(3484.91, 15.0, 124) == 33.06
 
 
-def test_chinese_plan(chinese):
+def test_chinese_plan_is_one_paid_line_per_creative_per_week(chinese):
+    """Lee 12/10/2026 (3326): one M-F line of 98 at max 4/day ran dry before the end of
+    the order. Thursday 2/4 is 2 + 2 over two creatives, so no line needs 4 a day."""
     plan = sa.line_plan(chinese, chinese.flight_start, 15.0)
-    assert _rows(plan)[:2] == [
-        ("M-F Chinese", "19:00-23:59", date(2026, 12, 28), date(2027, 2, 26), 98, 4),
-        ("Sa-Su Chinese", "20:00-23:59", date(2027, 1, 2), date(2027, 2, 28), 29, 2),
+    paid = [p for p in plan if not p["is_bonus"]]
+    assert len(plan) == 32 and len(paid) == 21
+    assert max(p["max_daily"] for p in plan) == 3
+    assert _rows(plan)[:3] == [
+        ("M-F Chinese C1", "19:00-23:59", date(2026, 12, 28), date(2027, 1, 1), 12, 3),
+        ("Sa-Su Chinese C1", "20:00-23:59", date(2027, 1, 2), date(2027, 1, 3), 4, 2),
+        ("M-F Chinese C1", "19:00-23:59", date(2027, 1, 4), date(2027, 1, 8), 9, 2),
     ]
+    week_of_feb_1 = [r for r in _rows(paid) if date(2027, 2, 1) <= r[2] <= date(2027, 2, 7)]
+    assert week_of_feb_1 == [
+        ("M-F Chinese C1", "19:00-23:59", date(2027, 2, 1), date(2027, 2, 5), 7, 2),
+        ("Sa Chinese C1", "20:00-23:59", date(2027, 2, 6), date(2027, 2, 6), 1, 1),
+        ("M-F Chinese C2", "19:00-23:59", date(2027, 2, 1), date(2027, 2, 5), 7, 2),
+        ("Sa Chinese C2", "20:00-23:59", date(2027, 2, 6), date(2027, 2, 6), 1, 1),
+    ]
+    # two weeks with the same day cells are one line
+    assert ("M-F Chinese C1", "19:00-23:59", date(2027, 1, 11), date(2027, 1, 22), 20, 2) in _rows(
+        paid
+    )
     bonus = [p for p in plan if p["is_bonus"]]
-    assert [
-        (p["days"], p["date_from"], p["date_to"], p["total_spots"], p["max_daily"]) for p in bonus
-    ] == [
-        ("M-W", date(2026, 12, 28), date(2026, 12, 30), 3, 1),
-        ("M,Tu,F", date(2027, 1, 4), date(2027, 1, 8), 3, 1),
-        ("W-F", date(2027, 1, 13), date(2027, 1, 15), 3, 1),
-        ("M-W", date(2027, 1, 18), date(2027, 1, 20), 3, 1),
-        ("W", date(2027, 1, 27), date(2027, 1, 27), 1, 1),
-        ("Th", date(2027, 1, 28), date(2027, 1, 28), 2, 2),
-        ("Tu", date(2027, 2, 2), date(2027, 2, 2), 1, 1),
-        ("W", date(2027, 2, 3), date(2027, 2, 3), 2, 2),
-        ("M,Th,F", date(2027, 2, 8), date(2027, 2, 12), 3, 1),
-        ("M-W", date(2027, 2, 15), date(2027, 2, 17), 3, 1),
-        ("Tu-Th", date(2027, 2, 23), date(2027, 2, 25), 3, 1),
+    assert [(p["description"], p["date_from"], p["total_spots"]) for p in bonus][4:8] == [
+        ("BNS W-Th Chinese ROS C1", date(2027, 1, 27), 2),
+        ("BNS Th Chinese ROS C2", date(2027, 1, 28), 1),
+        ("BNS Tu-W Chinese ROS C1", date(2027, 2, 2), 2),
+        ("BNS W Chinese ROS C2", date(2027, 2, 3), 1),
     ]
-    assert all(p["rate"] == 35.43 for p in plan if not p["is_bonus"])
-    assert all(p["rate"] == 0.0 for p in bonus)
+    assert all(p["rate"] == 35.43 for p in paid) and all(p["rate"] == 0.0 for p in bonus)
 
 
 def test_viet_plan(viet):
     plan = sa.line_plan(viet, viet.flight_start, 15.0)
     assert _rows(plan) == [
-        ("M-Su Viet", "11:00-13:00", date(2026, 12, 28), date(2027, 2, 27), 96, 3),
-        ("BNS Tu-Th Viet ROS", "11:00-13:00", date(2026, 12, 29), date(2027, 1, 7), 6, 1),
-        ("BNS Th-F Viet ROS", "11:00-13:00", date(2027, 1, 14), date(2027, 1, 22), 4, 1),
-        ("BNS W-F Viet ROS", "11:00-13:00", date(2027, 1, 27), date(2027, 2, 19), 24, 2),
-        ("BNS F-Sa Viet ROS", "11:00-13:00", date(2027, 2, 26), date(2027, 2, 27), 2, 1),
+        ("M-Su Viet C1", "11:00-13:00", date(2026, 12, 28), date(2027, 1, 3), 13, 2),
+        ("M-Su Viet C1", "11:00-13:00", date(2027, 1, 4), date(2027, 1, 24), 21, 1),
+        ("M-Sa Viet C1", "11:00-13:00", date(2027, 1, 25), date(2027, 2, 6), 12, 1),
+        ("M,Tu,W,Th,F,Su Viet C2", "11:00-13:00", date(2027, 1, 25), date(2027, 1, 31), 6, 1),
+        ("M-Su Viet C2", "11:00-13:00", date(2027, 2, 1), date(2027, 2, 14), 14, 1),
+        ("M-Sa Viet C3", "11:00-13:00", date(2027, 2, 8), date(2027, 2, 20), 12, 1),
+        ("M-Sa Viet C2", "11:00-13:00", date(2027, 2, 15), date(2027, 2, 20), 6, 1),
+        ("M-Sa Viet C4", "11:00-13:00", date(2027, 2, 22), date(2027, 2, 27), 12, 3),
+        ("BNS Tu-Th Viet ROS C1", "11:00-13:00", date(2026, 12, 29), date(2027, 1, 7), 6, 1),
+        ("BNS Th-F Viet ROS C1", "11:00-13:00", date(2027, 1, 14), date(2027, 1, 22), 4, 1),
+        ("BNS W-F Viet ROS C1", "11:00-13:00", date(2027, 1, 27), date(2027, 2, 5), 6, 1),
+        ("BNS W-F Viet ROS C2", "11:00-13:00", date(2027, 1, 27), date(2027, 2, 19), 12, 1),
+        ("BNS W-F Viet ROS C3", "11:00-13:00", date(2027, 2, 10), date(2027, 2, 19), 6, 1),
+        ("BNS F-Sa Viet ROS C4", "11:00-13:00", date(2027, 2, 26), date(2027, 2, 27), 2, 1),
     ]
+
+
+@pytest.mark.parametrize("name", ["chinese", "viet", "chinese_2601", "viet_2601"])
+def test_every_week_holds_the_spots_the_io_orders_for_it(name, request):
+    """A week's spots cannot be used up early: every line's weekly count is its IO week."""
+    order = request.getfixturevalue(name)
+    plan = sa.line_plan(order, order.flight_start, 15.0)
+    for kind in ("paid", "bonus"):
+        got: dict = {}
+        for p in (p for p in plan if p["kind"] == kind):
+            weeks = (p["date_to"] - p["date_from"]).days // 7 + 1
+            assert p["total_spots"] == p["spots_per_week"] * weeks, p["description"]
+            monday = date.fromordinal(p["date_from"].toordinal() - p["date_from"].weekday())
+            for k in range(weeks):
+                key = date.fromordinal(monday.toordinal() + 7 * k)
+                got[key] = got.get(key, 0) + p["spots_per_week"]
+        assert got == {w.monday: w.total(kind) for w in order.weeks if w.total(kind)}
+    assert all(p["description"].split()[-1] == p["creative"] for p in plan)
 
 
 @pytest.mark.parametrize("name", ["chinese", "viet", "chinese_2601", "viet_2601"])
@@ -218,13 +252,22 @@ def test_every_ordered_spot_is_in_the_plan_and_every_line_can_place(name, reques
         assert bits[p["date_from"].weekday()] and bits[p["date_to"].weekday()]
 
 
-def test_last_years_viet_plan_is_the_shape_lee_entered(viet_2601):
-    """2339: paid on M-F, bonus on the weekend, bookend, $38.08."""
+def test_last_years_viet_order_by_week(viet_2601):
+    """2339 was one M-F line of 110 by hand; by week it is eight lines, bookend, $38.08."""
     plan = sa.line_plan(viet_2601, viet_2601.flight_start, 15.0)
-    assert [(p["description"], p["total_spots"], p["rate"], p["is_bookend"]) for p in plan] == [
-        ("M-F Viet", 110, 38.08, True),
-        ("BNS Sa-Su Viet ROS", 32, 0.0, True),
+    assert [(p["description"], p["total_spots"], p["max_daily"]) for p in plan] == [
+        ("M-F Viet C1", 10, 2),
+        ("M-F Viet C1", 16, 4),
+        ("M-F Viet C1", 14, 4),
+        ("M-F Viet C1", 14, 4),
+        ("M-F Viet C1", 10, 2),
+        ("M-F Viet C1", 14, 4),
+        ("M-F Viet C1", 14, 4),
+        ("M-F Viet C1", 18, 4),
+        ("BNS Sa-Su Viet ROS C1", 32, 2),
     ]
+    assert all(p["is_bookend"] for p in plan)
+    assert {p["rate"] for p in plan if not p["is_bonus"]} == {38.08}
 
 
 def test_a_later_start_drops_only_the_days_before_it(viet):
