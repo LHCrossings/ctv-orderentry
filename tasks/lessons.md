@@ -3706,3 +3706,25 @@ and 10/26 ("run the gather the way the user will use it").
    only range builder and a test refuses `consolidate_weeks_from_flight` in the module.
 2. Before reusing a "derive weeks from the flight" helper in a parser, check a fixture where
    columns != flight weeks; if the document carries dates, the helper is the wrong tool.
+
+## A Line's Daily Cap Is Not a Ceiling the Scheduler Works Under; It Is the Rate It Places At — One Line Over a Flight at the Flight's Busiest Day Runs Dry Before the Order Ends
+
+**Session:** Lee, Saeshe / Cache Creek 3326 — "max per day of 4 ... on the IO there is no line that ever orders 4 spots in a day" (2026-12-10)
+
+**Rule:** The Saeshe planner wrote one paid line per daypart for the whole flight (M-F, 98 spots,
+nine weeks) with max/day = the busiest single day anywhere (4, which was 2 + 2 from two creative
+sections on one Thursday). Lee: "Etere scheduler is stupid. It will always schedule max per day
+every single day until the line is fulfilled." Such a line is spent weeks before the flight ends,
+and the IO's weekly counts (8 to 14) are held by nothing. Totals and money matched, so no
+reconciliation saw it; the dry run printed `98 spots max 4/day` and I did not read it as a defect.
+
+**How to apply:**
+1. When an IO gives counts per week (or per day), the line unit is the WEEK: one line per week,
+   joined with the next only when the cells are the same; cap = that line's own busiest day
+   (`saeshe_automation.line_plan`, `test_every_week_holds_the_spots_the_io_orders_for_it`).
+2. Check every planned line with `total / (cap x active days per week)`: when that is well under
+   the line's weeks, the line runs dry early. `cap x days >= spots` proves a line CAN place, not
+   that it places where the order wants.
+3. Rows that are separate creatives are separate lines with the creative tag (C1, C2 ...) in the
+   description: a sum of two creatives is where a cap nobody ordered comes from, and the tag is
+   what the traffic step keys on.
