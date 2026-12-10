@@ -336,10 +336,9 @@ def gather_saeshe_inputs(source_path: str) -> Optional[dict]:
     for x in order.warnings:
         print(f"  ⚠ {x}")
     if order.warnings:
-        raw = input("  The IO has the differences above. Continue with the day cells? [Y/n]: ")
-        if raw.strip().lower() in ("n", "no"):
-            print("  ✗ Aborted")
-            return None
+        # Not a question: the daily cells are always the order, never the printed weekly
+        # totals (Lee 12/10/2026). The differences are shown so the buyer can be told.
+        print("  → The day cells are entered; the printed totals are not used.")
 
     raw = input(f"  Market [{order.market_code or DEFAULT_MARKET}]: ").strip().upper()
     market_code = (order.market_code or DEFAULT_MARKET) if not raw or raw in ("Y", "YES") else raw
