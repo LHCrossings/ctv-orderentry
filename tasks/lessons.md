@@ -3687,3 +3687,22 @@ and 10/26 ("run the gather the way the user will use it").
    `Station Total` row (`tests/unit/test_tcaa_parser_layouts.py`; both layouts are fixtures,
    the 2026 parse is unchanged). The automation reads languages with `language_utils`, not the
    parser's copy of the function: a spelling fix ("Filopino") goes in the one the writer uses.
+
+## The Flight Dates Are Boundaries; the Week COLUMNS Are the Order — Never Count Weeks From the Flight Start When the Grid Prints Its Own Dates
+
+**Session:** Lee, TCAA OCT26 (est 9715) — "it is super important to match the dates of the columns. The flight dates are just boundaries" (2026-12-10)
+
+**Rule:** TCAA dated its lines with `consolidate_weeks_from_flight`: week 1 = the flight start,
++7 days per cell. That is right only when the grid has one column per flight week. OCT26 is a
+9/28-10/25 flight with THREE columns (10/5, 10/12, 10/19), so the three cells would book from
+9/28. I saw it while fixing the 2027 layout and reported it as an aside; Lee made it the rule.
+(Contract 2481 itself is right in Etere: lines and airings 10/5-10/25.) Same family as 11/30
+("when a flight header and the week grid disagree, the grid is the order").
+
+**How to apply:**
+1. A grid that prints week dates is dated FROM them (`_extract_week_starts`: first day on the
+   row above the header, last day on the header row; 7 days each, ascending, inside the flight,
+   year rolled across New Year; anything else refuses). `tcaa_automation.line_ranges` is the
+   only range builder and a test refuses `consolidate_weeks_from_flight` in the module.
+2. Before reusing a "derive weeks from the flight" helper in a parser, check a fixture where
+   columns != flight weeks; if the document carries dates, the helper is the wrong tool.

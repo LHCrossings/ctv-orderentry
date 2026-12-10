@@ -103,3 +103,57 @@ def test_a_bonus_row_that_names_its_language_offers_that_ros():
     assert names[ta.ros_default_choice("Filopino ROS") - 1] == "Filipino"
     assert ta.ros_default_choice("") is None  # the 2026 'AV' rows name no language
     assert ta.ros_default_choice("Chinese Evening") is None
+
+
+def test_lines_are_dated_by_the_week_columns_not_by_the_flight(real):
+    """Lee 12/10/2026: 'The flight dates are just boundaries.' OCT26 is a 9/28-10/25 flight
+    with three week columns 10/5, 10/12, 10/19; weeks counted from the flight start booked
+    it from 9/28."""
+    (estimate,) = tp.parse_tcaa_pdf(str(_FX / "toyota_oct26_2026_layout.pdf"))
+    assert (estimate.flight_start, estimate.flight_end) == ("9/28/2026", "10/25/2026")
+    assert estimate.week_start_dates == ["10/05/2026", "10/12/2026", "10/19/2026"]
+    ranges = ta.line_ranges(estimate.lines[0], estimate)
+    assert [(r["start_date"], r["end_date"], r["spots_per_week"], r["weeks"]) for r in ranges] == [
+        ("10/05/2026", "10/25/2026", 14, 3)
+    ]
+
+
+def test_week_columns_that_cross_new_year_take_the_next_year(real):
+    first = tp.parse_tcaa_pdf(str(_FX / "toyota_asian_cable_2027.pdf"))[0]
+    assert first.week_start_dates == [
+        "12/28/2026",
+        "01/04/2027",
+        "01/11/2027",
+        "01/18/2027",
+        "01/25/2027",
+    ]
+    ranges = ta.line_ranges(first.lines[0], first)  # cells 0 0 13 14 13
+    assert [(r["start_date"], r["end_date"], r["spots_per_week"]) for r in ranges] == [
+        ("01/11/2027", "01/17/2027", 13),
+        ("01/18/2027", "01/24/2027", 14),
+        ("01/25/2027", "01/31/2027", 13),
+    ]
+
+
+_WEEKS = "25-54 10/5 10/12 Total STN Gross\nStation Day DP Time Program RTG Dur 10/11 10/18 Spots Cost CPP\n"
+
+
+def test_week_columns_outside_the_flight_or_not_seven_days_refuse():
+    assert tp._extract_week_starts(_WEEKS, "9/28/2026", "10/25/2026") == [
+        "10/05/2026",
+        "10/12/2026",
+    ]
+    with pytest.raises(tp.TCAAParseError, match="outside the flight"):
+        tp._extract_week_starts(_WEEKS, "9/28/2026", "10/11/2026")
+    with pytest.raises(tp.TCAAParseError, match="not 7 days"):
+        tp._extract_week_starts(
+            _WEEKS.replace("10/18 Spots", "10/17 Spots"), "9/28/2026", "10/25/2026"
+        )
+    with pytest.raises(tp.TCAAParseError, match="first days"):
+        tp._extract_week_starts(_WEEKS.replace("10/5 10/12", "10/5"), "9/28/2026", "10/25/2026")
+
+
+def test_no_tcaa_writer_dates_lines_from_the_flight():
+    import inspect
+
+    assert "consolidate_weeks_from_flight" not in inspect.getsource(ta)

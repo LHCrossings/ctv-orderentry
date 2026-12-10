@@ -5,7 +5,7 @@ Each estimate number represents a separate contract.
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 import pdfplumber
@@ -41,6 +41,9 @@ class TCAAEstimate:
     buyer: str
     market: str
     lines: List[TCAALine]
+    # First day of each week COLUMN (MM/DD/YYYY), one per weekly_spots cell. The lines are
+    # booked on these dates; the flight dates are only the boundaries (Lee 12/10/2026).
+    week_start_dates: List[str] = field(default_factory=list)
 
 
 def parse_tcaa_pdf(pdf_path: str) -> List[TCAAEstimate]:
@@ -91,6 +94,16 @@ def parse_tcaa_pdf(pdf_path: str) -> List[TCAAEstimate]:
                             f"estimate {estimate_data['estimate']} (page {page_num + 1}): {exc}"
                         ) from exc
                     current_estimate.lines.extend(lines)
+                    current_estimate.week_start_dates = _extract_week_starts(
+                        text, estimate_data['flight_start'], estimate_data['flight_end']
+                    )
+                    for ln in lines:
+                        if len(ln.weekly_spots) != len(current_estimate.week_start_dates):
+                            raise TCAAParseError(
+                                f"estimate {estimate_data['estimate']}: a line has "
+                                f"{len(ln.weekly_spots)} week cells, the grid has "
+                                f"{len(current_estimate.week_start_dates)} week columns"
+                            )
         
         # Don't forget the last estimate
         if current_estimate:
@@ -156,6 +169,57 @@ def _is_grid_header(line: str) -> bool:
     2027 adds 'Affil' and names the audience column 'IMP(000)'. Any added column is a no-op."""
     words = line.split()
     return bool(words) and words[0] == 'Station' and 'Program' in words and 'Dur' in words
+
+
+def _extract_week_starts(text: str, flight_start: str, flight_end: str) -> List[str]:
+    """First day of every week column, as MM/DD/YYYY.
+
+    The grid prints each week as two dates: the first day on the row ABOVE the column
+    header and the last day on the header row itself:
+
+        25-54 10/5 10/12 10/19 Total STN Gross
+        Station Day DP Time Program RTG Dur 10/11 10/18 10/25 Spots Cost CPP
+
+    The columns are the order: a flight of 9/28-10/25 with these three columns is three
+    weeks from 10/5, not four from 9/28. The dates carry no year; the first column takes
+    the flight start's year (the next year when that lands more than a week before the
+    flight) and a column that reads earlier than the one before it is in the next year.
+    Every week must be 7 days, later than the one before, and inside the flight.
+    """
+    from datetime import datetime, timedelta
+
+    text_lines = text.split('\n')
+    header_idx = next((i for i, ln in enumerate(text_lines) if _is_grid_header(ln)), None)
+    if not header_idx:
+        raise TCAAParseError("the spots grid has no column header row this parser knows")
+    ends = [w for w in text_lines[header_idx].split() if _WEEK_RE.match(w)]
+    starts = [w for w in text_lines[header_idx - 1].split() if _WEEK_RE.match(w)]
+    if not ends or len(starts) != len(ends):
+        raise TCAAParseError(
+            f"the week columns have {len(starts)} first days and {len(ends)} last days"
+        )
+
+    flight_lo = datetime.strptime(flight_start, '%m/%d/%Y')
+    flight_hi = datetime.strptime(flight_end, '%m/%d/%Y')
+
+    def dated(md: str, not_before: datetime) -> datetime:
+        month, day = (int(x) for x in md.split('/'))
+        d = datetime(not_before.year, month, day)
+        return d if d >= not_before else datetime(not_before.year + 1, month, day)
+
+    out, previous = [], flight_lo - timedelta(days=6)
+    for start_md, end_md in zip(starts, ends):
+        start = dated(start_md, previous)
+        end = dated(end_md, start)
+        if (end - start).days != 6:
+            raise TCAAParseError(f"week column {start_md}-{end_md} is not 7 days")
+        if start < flight_lo or end > flight_hi:
+            raise TCAAParseError(
+                f"week column {start_md}-{end_md} is outside the flight {flight_start}-{flight_end}"
+            )
+        out.append(start.strftime('%m/%d/%Y'))
+        previous = start + timedelta(days=1)
+    return out
 
 
 def _extract_lines_from_page(text: str) -> List[TCAALine]:

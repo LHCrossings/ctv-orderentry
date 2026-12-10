@@ -365,7 +365,7 @@ ranges that Etere contract lines require.
 ### `consolidate_weeks(weekly_spots, week_start_dates, flight_end)`
 
 Used when week dates come directly from the parsed document (SAGENT, Charmaine,
-GaleForce, RPM).
+GaleForce, RPM, TCAA).
 
 - `weekly_spots`: list of per-week spot counts (int)
 - `week_start_dates`: `List[str]` (e.g., `"Apr 27"`) **or** objects with a
@@ -377,8 +377,11 @@ GaleForce, RPM).
 
 ### `consolidate_weeks_from_flight(weekly_spots, flight_start, flight_end)`
 
-Used when weeks must be derived from a continuous flight range (TCAA). Generates
-week boundaries at 7-day increments from `flight_start`.
+Generates week boundaries at 7-day increments from `flight_start`. Use it only when the
+document carries NO week dates. TCAA no longer uses it (2026-12-10): the flight dates are
+boundaries only, and the lines are booked on the grid's own week columns
+(`TCAAEstimate.week_start_dates` -> `consolidate_weeks`). A 9/28-10/25 flight with columns
+10/5, 10/12, 10/19 is three weeks from 10/5.
 
 ---
 

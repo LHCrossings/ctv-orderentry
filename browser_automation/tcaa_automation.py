@@ -340,11 +340,7 @@ def _create_tcaa_contract_direct(
                 booking_code = 2
                 desc         = f"{days} {format_time_for_description(time)} {language}"
 
-            ranges = EtereClient.consolidate_weeks_from_flight(
-                line.weekly_spots,
-                estimate.flight_start,
-                estimate.flight_end,
-            )
+            ranges = line_ranges(line, estimate)
 
             time_from, time_to = EtereClient.parse_time_range(time)
             time_range         = f"{time_from}-{time_to}"
@@ -398,6 +394,19 @@ def _create_tcaa_contract_direct(
 # ============================================================================
 # MAIN PROCESSING FUNCTIONS
 # ============================================================================
+
+def line_ranges(line, estimate) -> list:
+    """Date ranges for one line, from the grid's own WEEK COLUMNS. The flight dates are
+    boundaries only: a 9/28-10/25 flight with columns 10/5, 10/12, 10/19 is three weeks
+    from 10/5 (Lee 12/10/2026; weeks counted from the flight start booked it from 9/28)."""
+    if not estimate.week_start_dates:
+        raise ValueError(
+            f"estimate {estimate.estimate_number}: no week column dates; the lines are not dated"
+        )
+    return EtereClient.consolidate_weeks(
+        line.weekly_spots, estimate.week_start_dates, estimate.flight_end
+    )
+
 
 def ros_default_choice(program: str) -> Optional[int]:
     """1-based ROS menu number for a bonus row whose program names a language, else None."""
