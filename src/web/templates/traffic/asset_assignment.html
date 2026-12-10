@@ -629,6 +629,7 @@
                     <option value="igraphix">iGraphix</option>
                     <option value="admerasia">Admerasia (McDonald's)</option>
                     <option value="tcaa">TCAA (Toyota)</option>
+                    <option value="saeshe">Saeshe (Cache Creek)</option>
                 </select>
             </div>
             <button class="run-btn" id="scanBtn" onclick="runAutoScan()" disabled>Scan Lines</button>
@@ -3020,9 +3021,137 @@
 
     // ── Auto-assign by client ────────────────────────────────────────────────
 
+    // ── Saeshe: the lines end with a creative tag (C1, C2 ...); the user says which
+    //    Etere spot each tag is. A Chinese contract takes a Mandarin and a Cantonese spot
+    //    per tag; the spot's airtime decides which one it gets. ──
+    let creativeTagData = null;
+    let creativeTagSpots = [];
+
+    async function runCreativeTagScan() {
+        const el = document.getElementById('autoScanResults');
+        el.innerHTML = '<span style="color:var(--text-muted); font-size:0.85rem;">Scanning…</span>';
+        try {
+            const resp = await fetch(`/api/traffic/contract/${selectedContractId}/creative-tags`);
+            const data = await resp.json();
+            if (!resp.ok) throw new Error(data.detail || 'Scan failed');
+            creativeTagData = data;
+            creativeTagSpots = [];
+            renderCreativeTags();
+        } catch (e) {
+            el.innerHTML = `<span style="color:var(--nord11); font-size:0.85rem;">Error: ${esc(e.message)}</span>`;
+        }
+    }
+
+    function creativeTagRows() {
+        const langs = creativeTagData.languages.length ? creativeTagData.languages : [''];
+        return creativeTagData.tags.flatMap(t => langs.map(lang => ({tag: t.tag, lang})));
+    }
+
+    function renderCreativeTags() {
+        const el = document.getElementById('autoScanResults');
+        const d = creativeTagData;
+        if (!d.tags.length) {
+            el.innerHTML = '<p style="color:var(--text-muted); font-size:0.85rem;">No line description ends with a creative tag (C1, C2 …).</p>';
+            return;
+        }
+        const kept = {};
+        document.querySelectorAll('#autoScanResults select.ct-spot').forEach(sel => { kept[sel.dataset.key] = sel.value; });
+        const options = '<option value="">— no spot yet —</option>' + creativeTagSpots.map(s =>
+            `<option value="${s.id}">${esc(s.title || s.code)}</option>`).join('');
+        const langs = d.languages.length ? d.languages : [''];
+        let html = `<div class="input-row" style="margin-bottom:10px;">
+            <div class="field-group">
+                <label class="field-label">Spot title starts with</label>
+                <input id="ctSpotPrefix" class="field-input" value="${esc(document.getElementById('ctSpotPrefix')?.value || 'CCC')}"
+                       onkeydown="if(event.key==='Enter') loadCreativeTagSpots()" />
+            </div>
+            <button class="run-btn" onclick="loadCreativeTagSpots()">Find Spots</button>
+            <span id="ctSpotCount" style="font-size:0.85rem; color:var(--text-muted);">${creativeTagSpots.length ? creativeTagSpots.length + ' spot(s) found' : 'Find the spots, then choose one for each creative.'}</span>
+        </div>`;
+        for (const t of d.tags) {
+            html += `<div class="aa-group">
+                <div class="aa-group-header">${esc(t.tag)} — ${t.lines} line${t.lines !== 1 ? 's' : ''}, ${t.spots} ordered, ${t.placed} placed from today</div>`;
+            for (const lang of langs) {
+                const key = `${t.tag}|${lang}`;
+                html += `<div class="aa-variant">
+                    <span class="spot-code">${esc(t.tag)}${lang ? ' ' + esc(lang) : ''}</span>
+                    <select class="field-input ct-spot" data-key="${key}" data-tag="${t.tag}" data-lang="${lang}" style="flex:1; min-width:260px;">${options}</select>
+                </div>`;
+            }
+            html += `</div>`;
+        }
+        if (d.untagged) {
+            html += `<p class="aa-skipped">${d.untagged} line${d.untagged !== 1 ? 's' : ''} skipped (no creative tag at the end of the description).</p>`;
+        }
+        html += `<div style="margin-top:14px; display:flex; align-items:center; gap:12px;">
+            <button class="run-btn apply" onclick="applyCreativeTags()">Assign Creatives</button>
+            <span id="autoAssignToast" style="font-size:0.85rem;"></span>
+        </div>`;
+        el.innerHTML = html;
+        document.querySelectorAll('#autoScanResults select.ct-spot').forEach(sel => {
+            if (kept[sel.dataset.key]) sel.value = kept[sel.dataset.key];
+        });
+    }
+
+    async function loadCreativeTagSpots() {
+        const q = document.getElementById('ctSpotPrefix').value.trim();
+        if (q.length < 2) return;
+        const resp = await fetch(`/api/traffic/spots/search?q=${encodeURIComponent(q)}`);
+        let spots = await resp.json();
+        const dur = creativeTagData.duration_sec;
+        if (dur) spots = spots.filter(s => Math.abs(s.duration_sec - dur) <= 1);
+        // newest first: this flight's spots carry the highest serials
+        creativeTagSpots = spots.sort((a, b) => (b.id || 0) - (a.id || 0));
+        renderCreativeTags();
+    }
+
+    async function applyCreativeTags() {
+        const toast = document.getElementById('autoAssignToast');
+        const btn = document.querySelector('#autoScanResults .run-btn.apply');
+        // one call per (spot, language): the same spot on two tags is one assignment
+        const groups = {};
+        document.querySelectorAll('#autoScanResults select.ct-spot').forEach(sel => {
+            if (!sel.value) return;
+            const key = `${sel.value}|${sel.dataset.lang}`;
+            groups[key] = groups[key] || {id: parseInt(sel.value), lang: sel.dataset.lang, tags: []};
+            groups[key].tags.push(sel.dataset.tag);
+        });
+        const calls = Object.values(groups);
+        if (!calls.length) { toast.textContent = 'No spot chosen.'; return; }
+        btn.disabled = true;
+        btn.textContent = 'Assigning…';
+        toast.style.color = '';
+        const done = [], failed = [];
+        for (const g of calls) {
+            const filters = {line_tags: g.tags};
+            if (g.lang) filters.languages = [g.lang];
+            const label = `${g.tags.join('+')}${g.lang ? ' ' + g.lang : ''}`;
+            try {
+                const resp = await fetch(`/api/traffic/contract/${selectedContractId}/assign`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({spots: [{id: g.id, weight: 1}], filters}),
+                });
+                const data = await resp.json();
+                if (!resp.ok) throw new Error(data.detail || 'Error');
+                done.push(`${label}: ${data.spots_updated}`);
+            } catch (e) {
+                failed.push(`${label}: ${e.message}`);
+            }
+        }
+        toast.style.color = failed.length ? 'var(--nord11)' : 'var(--nord14)';
+        toast.textContent = (done.length ? `✓ Spots assigned — ${done.join(', ')}. ` : '') +
+                            (failed.length ? `Not assigned — ${failed.join('; ')}` : '');
+        btn.disabled = false;
+        btn.textContent = 'Assign Creatives';
+        const r2 = await fetch(`/api/traffic/contract/${selectedContractId}/assignment`);
+        if (r2.ok) { const d2 = await r2.json(); renderRotation(d2.rotation, d2.total_spots); }
+    }
+
     async function runAutoScan() {
         const client = document.getElementById('autoClient').value;
         if (!client || !selectedContractId) return;
+        if (client === 'saeshe') return runCreativeTagScan();
         const btn = document.getElementById('scanBtn');
         btn.disabled = true;
         btn.textContent = 'Scanning…';

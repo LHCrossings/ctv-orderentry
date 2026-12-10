@@ -609,6 +609,15 @@ def _build_spot_filter(filters: dict) -> str:
                 )
         if lang_subclauses:
             clauses.append("(" + " OR ".join(lang_subclauses) + ")")
+    if filters.get("line_tags"):
+        # Creative tag at the end of the line description ("M-F Chinese C1"; Saeshe).
+        tags = [t for t in filters["line_tags"] if re.match(r"^C\d{1,2}$", str(t))]
+        if tags:
+            clauses.append(
+                "(" + " OR ".join(f"RTRIM(cr.DESCRIZIONE) LIKE '% {t}'" for t in tags) + ")"
+            )
+        else:
+            clauses.append("1 = 0")  # a tag filter that names no valid tag selects nothing
     if filters.get("spot_types"):
         safe = [t for t in filters["spot_types"] if re.match(r"^[A-Z]{1,6}$", t)]
         if safe:
@@ -617,6 +626,44 @@ def _build_spot_filter(filters: dict) -> str:
                 f"cr.ID_BOOKINGCODE IN (SELECT id_bookingcode FROM trf_bookingcode WHERE code IN ({codes}))"
             )
     return (" AND " + " AND ".join(clauses)) if clauses else ""
+
+
+def creative_tag_summary(rows: list[dict]) -> dict:
+    """Group contract lines by the creative tag that ends their description.
+
+    rows: dicts with line_id, descr, spots, durata (frames), lang, placed.
+    Returns {tags: [{tag, lines, spots, placed, descriptions}], untagged, languages,
+    duration_sec}; `languages` is ["Mandarin", "Cantonese"] when any line is cataloged
+    M/C (one spot per language per tag, chosen by airtime), else [] (one spot per tag).
+    """
+    import re
+
+    tags: dict[str, dict] = {}
+    untagged = 0
+    chinese = False
+    durations: set[int] = set()
+    for r in rows:
+        m = re.search(r"\s(C\d{1,2})$", (r.get("descr") or "").strip())
+        if not m:
+            untagged += 1
+            continue
+        t = tags.setdefault(
+            m.group(1), {"tag": m.group(1), "lines": 0, "spots": 0, "placed": 0, "descriptions": []}
+        )
+        t["lines"] += 1
+        t["spots"] += int(r.get("spots") or 0)
+        t["placed"] += int(r.get("placed") or 0)
+        if r["descr"] not in t["descriptions"]:
+            t["descriptions"].append(r["descr"])
+        chinese = chinese or (r.get("lang") or "").strip() == "M/C"
+        if r.get("durata"):
+            durations.add(round(int(r["durata"]) / 30))
+    return {
+        "tags": sorted(tags.values(), key=lambda t: int(t["tag"][1:])),
+        "untagged": untagged,
+        "languages": ["Mandarin", "Cantonese"] if chinese else [],
+        "duration_sec": durations.pop() if len(durations) == 1 else None,
+    }
 
 
 def _pi_filler_supporto(cur, filmati_id, fallback_desc: str = "") -> str:
@@ -8189,6 +8236,40 @@ def build_router(config: ApplicationConfig, templates: Jinja2Templates) -> APIRo
         try:
             result = await asyncio.get_running_loop().run_in_executor(None, _run)
             return JSONResponse(result)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+
+    @router.get("/api/traffic/contract/{contract_id}/creative-tags")
+    async def traffic_creative_tags(contract_id: int):
+        """Creative tags (C1, C2 ...) at the end of the contract's line descriptions, with
+        the lines, ordered spots and placed spots (today onward) under each. A contract
+        whose lines are Chinese (catalog M/C) needs a Mandarin and a Cantonese spot per
+        tag: `languages` says so and the page asks for both. Saeshe / Cache Creek.
+        """
+
+        def _run():
+            from browser_automation.etere_direct_client import connect as _db_connect
+
+            with _db_connect() as conn:
+                cur = conn.cursor(as_dict=True)
+                cur.execute(
+                    """SELECT cr.ID_CONTRATTIRIGHE AS line_id, RTRIM(cr.DESCRIZIONE) AS descr,
+                              cr.N_PASSAGGI AS spots, cr.DURATA AS durata, ll.LANG AS lang,
+                              (SELECT COUNT(*) FROM trafficPalinse tpa
+                               JOIN TPALINSE tp ON tp.ID_TPALINSE = tpa.id_tpalinse
+                               WHERE tpa.id_contrattirighe = cr.ID_CONTRATTIRIGHE
+                                 AND tp.DATA >= CAST(GETDATE() AS DATE)) AS placed
+                       FROM CONTRATTIRIGHE cr
+                       LEFT JOIN CTV_LineLanguage ll ON ll.ID_CONTRATTIRIGHE = cr.ID_CONTRATTIRIGHE
+                       WHERE cr.ID_CONTRATTITESTATA = %d
+                       ORDER BY cr.ID_CONTRATTIRIGHE""",
+                    (contract_id,),
+                )
+                rows = cur.fetchall()
+            return creative_tag_summary(rows)
+
+        try:
+            return JSONResponse(await asyncio.get_running_loop().run_in_executor(None, _run))
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc))
 
