@@ -354,3 +354,28 @@ def test_bridge_detail_is_the_entered_plan(chinese):
     paid_net = sum(ln["rate"] * ln["total_spots"] for ln in detail["lines"] if not ln["is_bonus"])
     assert abs(paid_net - 3825.00) < 1e-6
     assert detail["estimate_number"] == "1020-C" and detail["markets"] == ["CVC"]
+
+
+def test_queue_client_label_stops_before_the_mailing_address(real):
+    """The Client: line continues with the ship-to block in the extracted text; the queue
+    showed 'Cache Creek Casino Resort 901 H. Street, Suite 120 PMB 91' (Lee 12/10)."""
+    from browser_automation.parsers.saeshe_parser import queue_label
+    from src.business_logic.services import order_detection_service as ods
+
+    OrderDetectionService, OrderType = (
+        ods.OrderDetectionService,
+        ods.OrderType,
+    )  # the service's own enum
+
+    seen = set()
+    for pdf in sorted(_FX.glob("*.pdf")):
+        with real.open(pdf) as doc:
+            text = doc.pages[0].extract_text() or ""
+        label = OrderDetectionService().extract_client_name(text, None, OrderType.SAESHE)
+        assert label == queue_label(text)
+        assert label in (
+            "Cache Creek Casino Resort (Chinese)",
+            "Cache Creek Casino Resort (Viet)",
+        ), label
+        seen.add(label)
+    assert len(seen) == 2

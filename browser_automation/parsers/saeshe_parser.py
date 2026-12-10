@@ -249,6 +249,24 @@ def _header_field(text: str, label: str, stops: tuple[str, ...]) -> str:
     return m.group(1).strip() if m else ""
 
 
+def client_from_text(text: str) -> str:
+    """The Client: value alone. The header is two columns, so the same extracted line
+    continues with Saeshe's ship-to block (our mailing address); the name ends at the
+    first street number."""
+    client = _header_field(text, "Client:", ("\n",))
+    return re.sub(r"\s+\d.*$", "", client).strip()
+
+
+def queue_label(text: str) -> str:
+    """Client name for the orders queue; the language tells sibling IOs apart."""
+    client = client_from_text(text) or "Cache Creek Casino Resort"
+    try:
+        language, _ = _language(_header_field(text, "Media Outlet:", ("\n",)))
+    except SaesheParseError:
+        return client
+    return f"{client} ({language})"
+
+
 def _bracket(x: float, edges: list[float]) -> Optional[tuple[float, float]]:
     for a, b in zip(edges, edges[1:]):
         if a <= x < b:
@@ -495,8 +513,7 @@ def parse_saeshe(path: str) -> SaesheOrder:
         )
     media_outlet = _header_field(head, "Media Outlet:", ("\n",))
     language_name, language_code = _language(media_outlet)
-    client = _header_field(head, "Client:", ("901 H", "\n"))
-    client = re.sub(r"\s+\d.*$", "", client).strip()
+    client = client_from_text(head)
     # the creative note can extract onto the Market line; keep the market name only
     market_field = _header_field(head, "Market:", ("Creative", "\n"))
     market_name, market_code = market_field.split(" You will")[0].strip(), ""

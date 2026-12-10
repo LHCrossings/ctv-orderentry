@@ -975,6 +975,12 @@ class OrderDetectionService:
             )
             return f"Covered CA ({lang})" if lang else "Covered CA"
 
+        elif order_type == OrderType.SAESHE:
+            # Two-column header: the generic "Client:" line runs on into our mailing address.
+            from browser_automation.parsers.saeshe_parser import queue_label
+
+            return queue_label(first_page_text or "")
+
         elif order_type == OrderType.SCWA:
             # PDF is two-column; address follows on same line — stop at "Address:"
             m = re.search(r"Advertiser\s+(.*?)\s+Address:", first_page_text)
