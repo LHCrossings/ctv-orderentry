@@ -24,8 +24,8 @@ Rules:
     means a day through its x position;
   * the money is one NET package amount for the whole order ("Total Net/Spots ... $"),
     printed on one page and "$ -" on the other; the pages are added;
-  * a row label that starts ":15/:15" is a bookend pair; every airtime row of an order
-    must agree, and a minority label is reported and outvoted;
+  * an order whose rows say "Bookend" is entered as bookend pairs; ":15/:15" alone is
+    not a bookend (the buyer types it loosely);
   * creative sections (Creative #1, #2 ...) are traffic, not lines: counts of the same
     kind on the same day are added;
   * the agency's printed totals are often wrong (Lee 12/9: use the cells). A row whose
@@ -506,11 +506,7 @@ def parse_saeshe(path: str) -> SaesheOrder:
     job = jobs[0] if jobs else ""
     if not job:
         raise SaesheParseError("no Job # on the order")
-    if len({re.sub(r"\s+", "", j) for j in jobs}) > 1:
-        warnings.append(
-            f"the pages carry different Job numbers ({', '.join(dict.fromkeys(jobs))}); "
-            f"page 1's {job} is used"
-        )
+    # A later page can carry a different Job # (the buyer's typo); page 1's header is the job.
     media_outlet = _header_field(head, "Media Outlet:", ("\n",))
     language_name, language_code = _language(media_outlet)
     client = client_from_text(head)
@@ -552,25 +548,18 @@ def parse_saeshe(path: str) -> SaesheOrder:
         raise SaesheParseError(f"the paid rows name different dayparts: {sorted(seg_sets)}")
     segments = [SaesheSegment(days=d, time=t) for d, t in next(iter(seg_sets))]
 
-    lengths, pair_votes = set(), []
+    lengths = set()
     for r in airtime:
         m = _LENGTH_RE.match(r["label"])
         if not m:
             raise SaesheParseError(f"no spot length at the start of row {r['label'][:50]!r}")
         lengths.add(int(m.group(1)))
-        pair_votes.append(bool(m.group(2)))
     if len(lengths) != 1:
         raise SaesheParseError(f"the rows name different spot lengths: {sorted(lengths)}")
-    pairs, singles = sum(pair_votes), len(pair_votes) - sum(pair_votes)
-    if pairs and singles:
-        if pairs == singles:
-            raise SaesheParseError("half the rows say ':15/:15' (bookend) and half do not")
-        warnings.append(
-            f"{min(pairs, singles)} of {len(pair_votes)} row labels "
-            f"{'say' if pairs < singles else 'do not say'} ':15/:15' (bookend); the order is read as "
-            f"{'single spots' if pairs < singles else 'bookend pairs'} like the other rows"
-        )
-    is_bookend = pairs > singles
+    # A bookend order SAYS "Bookend" on its rows (the 2026 IOs: ":15/:15 Bookend Placement").
+    # ":15/:15" alone is not a bookend; the buyer types it loosely (Lee 12/10/2026).
+    # The word sits on the creative rows above the airtime rows, so the pages are searched.
+    is_bookend = any(re.search(r"book\s*-?\s*end", t, re.IGNORECASE) for t in texts)
 
     # counts must sit on days a daypart covers
     covered = {d for s in segments for d in s.days}

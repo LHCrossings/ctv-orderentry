@@ -112,16 +112,19 @@ def test_a_week_printed_one_row_low_is_read_one_row_up_and_reported(chinese):
     assert any("one row too low" in x and "2/1/27" in x for x in chinese.warnings)
 
 
-def test_a_stray_bookend_label_is_outvoted_and_reported(chinese):
+def test_a_15_15_label_without_the_word_bookend_is_a_single_spot_and_no_warning(chinese):
+    """Lee 12/10/2026: ':15/:15' is not a bookend unless the row says BOOKEND."""
     assert not chinese.is_bookend
-    assert any("':15/:15'" in x for x in chinese.warnings)
+    assert not any("bookend" in x.lower() or ":15/:15" in x for x in chinese.warnings)
 
 
 def test_viet_cells_and_the_job_number_typo(viet):
     assert (viet.paid_spots, viet.bonus_spots) == (96, 36)
     assert [w.total() for w in viet.weeks] == [16, 10, 9, 9, 18, 19, 19, 18, 14]
     assert all(w.total() == w.printed_total for w in viet.weeks)
-    assert any("CK 1005" in x and "CK 1020" in x for x in viet.warnings)
+    # page 2 says CK 1005 (the buyer's typo); the IO header on page 1 is the job, no warning
+    assert viet.job.replace(" ", "") == "CK1020"
+    assert not any("Job" in x for x in viet.warnings)
 
 
 def test_last_years_ios_give_the_counts_lee_entered(chinese_2601, viet_2601):
