@@ -172,6 +172,7 @@ class OrderProcessingService:
         OrderType.EQC: "_process_eqc_order",
         OrderType.LRCCD: "_process_lrccd_order",
         OrderType.SACRT: "_process_sacrt_order",
+        OrderType.SACSEWER: "_process_sacsewer_order",
         OrderType.AI_FALLBACK: "_process_ai_fallback_order",
     }
 
@@ -232,6 +233,7 @@ class OrderProcessingService:
         OrderType.EQC,
         OrderType.LRCCD,
         OrderType.SACRT,
+        OrderType.SACSEWER,
         OrderType.AI_FALLBACK,
     }
 
@@ -3904,6 +3906,45 @@ class OrderProcessingService:
                 success=False,
                 contracts=[],
                 order_type=OrderType.LRCCD,
+                error_message=error_detail,
+            )
+
+    def _process_sacsewer_order(self, order: Order, shared_session=None) -> ProcessingResult:
+        """Process a SacSewer / 3Fold media plan — one contract per selected flight."""
+        inp = order.order_input if isinstance(order.order_input, dict) else {}
+        try:
+            from browser_automation.parsers.sacsewer_parser import parse_sacsewer
+            from browser_automation.sacsewer_automation import run_sacsewer_order
+
+            parsed = parse_sacsewer(str(order.pdf_path))
+            results = run_sacsewer_order(parsed, inp)  # [(label, success)], one per flight
+
+            contracts = [
+                Contract(contract_number=label, order_type=OrderType.SACSEWER)
+                for label, ok in results
+                if ok
+            ]
+            if not contracts or len(contracts) != len(results):
+                failed = [label for label, ok in results if not ok]
+                return ProcessingResult(
+                    success=False,
+                    contracts=contracts,
+                    order_type=OrderType.SACSEWER,
+                    error_message=f"SacSewer: not entered: {', '.join(failed)} — check output above",
+                )
+            return ProcessingResult(
+                success=True, contracts=contracts, order_type=OrderType.SACSEWER
+            )
+
+        except Exception as exc:
+            import traceback
+
+            error_detail = f"SacSewer processing error: {exc}\n{traceback.format_exc()}"
+            print(f"\n✗ SacSewer processing failed: {exc}")
+            return ProcessingResult(
+                success=False,
+                contracts=[],
+                order_type=OrderType.SACSEWER,
                 error_message=error_detail,
             )
 

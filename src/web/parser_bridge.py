@@ -78,6 +78,7 @@ _DISPLAY_NAMES = {
     "EQC": "EQC / TH Media",
     "LRCCD": "LRCCD / 3Fold Communications",
     "SACRT": "SacRT / Sacramento Regional Transit",
+    "SACSEWER": "SacSewer / 3Fold Communications",
     "AI_FALLBACK": "AI Fallback (Claude-extracted)",
 }
 
@@ -145,6 +146,7 @@ _REGISTRY = {
     "EQC": ("browser_automation.parsers.eqc_parser", "parse_eqc_xlsx"),
     "LRCCD": ("browser_automation.parsers.lrccd_parser", "parse_lrccd_pdf"),
     "SACRT": ("browser_automation.parsers.sacrt_parser", "parse_sacrt_pdf"),
+    "SACSEWER": ("browser_automation.parsers.sacsewer_parser", "parse_sacsewer"),
     "AI_FALLBACK": ("browser_automation.parsers.ai_parser", "parse_ai_order"),
 }
 
@@ -721,6 +723,80 @@ def _normalize_iwcca(order) -> dict:
     }
 
 
+def _normalize_sacsewer(plan, user_inputs=None) -> dict:
+    """SacSewer / 3Fold media plan: one contract per flight table, NET rates.
+
+    With the gathered answers (the manifest's ``user_inputs[0]``) the detail holds the
+    flights that were ENTERED, each from its answered start date; without them (the
+    preview) it holds every flight on the plan. One flight is a flat detail, several
+    are sub_orders. The backwrite gets the NET rate + rates_are_net."""
+    ui = user_inputs if isinstance(user_inputs, dict) else {}
+    chosen = {f.get("label"): f for f in ui.get("flights") or [] if isinstance(f, dict)}
+    market = _str(getattr(plan, "market", ""))
+
+    def one(flight) -> dict:
+        meta = chosen.get(flight.label, {})
+        start = flight.start
+        if meta.get("start_date_override"):
+            from browser_automation.line_planner import parse_date
+
+            start = max(start, parse_date(meta["start_date_override"]))
+        lines = []
+        for ln in flight.lines:
+            lines.append(
+                {
+                    "description": _str(ln.description),
+                    "days": _str(ln.days),
+                    "time": _str(ln.time),
+                    "duration": _str(ln.duration),
+                    "weekly_spots": [],
+                    "total_spots": _int(ln.total_spots),
+                    "rate": 0.0 if ln.is_bonus else _float(ln.net_rate),
+                    "is_bonus": bool(ln.is_bonus),
+                    "market": market,
+                    "language": _str(ln.language),
+                    "start_date": _str(max(ln.start, start)),
+                    "end_date": _str(ln.end),
+                }
+            )
+        return {
+            "client": _str(plan.advertiser),
+            "agency": _str(plan.agency),
+            "estimate_number": "",
+            "description": _str(meta.get("description") or f"{plan.campaign} {flight.label}"),
+            "markets": [market] if market else [],
+            "flight_start": _str(start),
+            "flight_end": _str(flight.end),
+            "buyer": _str(plan.buyer),
+            "total_spots": sum(x["total_spots"] for x in lines),
+            "total_cost": round(sum(x["rate"] * x["total_spots"] for x in lines), 2),
+            "lines": lines,
+            "warnings": ["Rates on this plan are NET — entry grosses up by the agency commission."],
+            "required_fields": [],
+            "rates_are_net": True,
+        }
+
+    flights = [f for f in plan.flights if not chosen or f.label in chosen]
+    subs = [one(f) for f in flights]
+    if len(subs) == 1:
+        return subs[0]
+    return {
+        "client": _str(plan.advertiser),
+        "agency": _str(plan.agency),
+        "description": _str(plan.campaign),
+        "markets": [market] if market else [],
+        "flight_start": subs[0]["flight_start"],
+        "flight_end": subs[-1]["flight_end"],
+        "buyer": _str(plan.buyer),
+        "total_spots": sum(s["total_spots"] for s in subs),
+        "total_cost": round(sum(s["total_cost"] for s in subs), 2),
+        "lines": [],
+        "warnings": list(subs[0]["warnings"]),
+        "rates_are_net": True,
+        "sub_orders": subs,
+    }
+
+
 def _normalize_gauger(order) -> dict:
     """Gauger + Associates: the IO quotes NET. Feed the backwrite the NET per-spot rate +
     rates_are_net (it grosses up at full precision); Etere entry grosses up separately
@@ -988,6 +1064,7 @@ _DIRECT_DB_KEYS = {
     "EQC",
     "LRCCD",
     "SACRT",
+    "SACSEWER",
     "AI_FALLBACK",
 }
 
@@ -1050,6 +1127,7 @@ _DIRECT_DB_TESTED_KEYS = {
     "EQC",
     "LRCCD",
     "SACRT",
+    "SACSEWER",
 }
 
 
@@ -1307,6 +1385,8 @@ def _parse_order_detail(file_path: Path, order_type: str, user_inputs: dict | No
         result = _normalize_iwcca(raw)
     elif order_type == "GAUGER":
         result = _normalize_gauger(raw)
+    elif order_type == "SACSEWER":
+        result = _normalize_sacsewer(raw, user_inputs)
     elif order_type == "SAESHE":
         result = _normalize_saeshe(raw, user_inputs)
     elif order_type == "ILLOTTERY":

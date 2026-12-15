@@ -248,6 +248,11 @@ _INPUT_GATHERERS: dict[OrderType, tuple[str, str, str]] = {
         "gather_lrccd_inputs",
         "LRCCD / 3Fold Communications",
     ),
+    OrderType.SACSEWER: (
+        "browser_automation.sacsewer_automation",
+        "gather_sacsewer_inputs",
+        "SacSewer / 3Fold Communications",
+    ),
     OrderType.SACRT: (
         "browser_automation.sacrt_automation",
         "gather_sacrt_inputs",

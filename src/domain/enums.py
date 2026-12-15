@@ -54,6 +54,7 @@ class OrderType(Enum):
     EQC = "eqc"
     LRCCD = "lrccd"
     SACRT = "sacrt"
+    SACSEWER = "sacsewer"  # Sacramento Area Sewer District — 3Fold media plan, NET grossed up, agency 203 @ 15% (client 489, CVC, Calendar), one contract per flight
     CRISPIN = "crispin"
     NTOOITIVE = "ntooitive"
     SJCOUNTY = "sjcounty"

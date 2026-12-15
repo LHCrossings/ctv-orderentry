@@ -68,6 +68,10 @@ class OrderDetectionService:
         """
         # Detection order matters! More specific checks first
 
+        # Sacramento Area Sewer District (another 3Fold client: before LRCCD)
+        if self._is_sacsewer(first_page_text):
+            return OrderType.SACSEWER
+
         # SacRT (check BEFORE LRCCD — SacRT media plans also come through
         # 3Fold, so the 3foldcomm marker alone would misroute them)
         if self._is_sacrt(first_page_text):
@@ -276,6 +280,12 @@ class OrderDetectionService:
         """Definitive marker: 'Fight The Bite' (campaign title)."""
         return "Fight The Bite" in text or "Fight the Bite" in text
 
+    def _is_sacsewer(self, text: str) -> bool:
+        """3Fold media plan for the Sacramento Area Sewer District — the client is the definer."""
+        from browser_automation.parsers.sacsewer_parser import is_sacsewer_text
+
+        return is_sacsewer_text(text)
+
     def _is_sacrt(self, text: str) -> bool:
         """
         Check if text matches a SacRT (Sacramento Regional Transit) media plan.
@@ -301,7 +311,7 @@ class OrderDetectionService:
         - "Los Rios Community College"  (the advertiser)
         """
         lower = text.lower()
-        if self._is_sacrt(text):
+        if self._is_sacrt(text) or self._is_sacsewer(text):
             return False
         if "3foldcomm" in lower:
             return True
@@ -960,6 +970,10 @@ class OrderDetectionService:
         elif order_type == OrderType.RWNY:
             return "Resorts World New York"
 
+        elif order_type == OrderType.SACSEWER:
+            # The Advertiser cell is cut off and runs into "Billing Cycle:".
+            return "Sacramento Area Sewer District"
+
         elif order_type == OrderType.IWCCA:
             # The type is client-keyed (IW Group is also the Lexus agency); the
             # language in the filename tells the three sibling IOs apart in the queue.
@@ -1186,6 +1200,8 @@ def detect_from_filename(filename: str) -> OrderType:
         return OrderType.ILLOTTERY
     if "GAUGER" in name_upper:
         return OrderType.GAUGER
+    if "SACSEWER" in name_upper.replace(" ", "").replace("_", ""):
+        return OrderType.SACSEWER
     if "SAESHE" in name_upper:
         return OrderType.SAESHE
     if "HPSJ" in name_upper or "HEALTH PLAN OF SAN JOAQUIN" in " ".join(name_upper.split()):
