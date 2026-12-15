@@ -1347,3 +1347,20 @@ State found 12/3: 3135 weeks 12/7 and 12/21 already carry the REV2 counts (ROWST
 - Finding: 3135 week 12/21 was edited by hand to the 12/7 pattern; the sheet has Vietnamese Drama 2
   (Etere 3) and BNS Vietnamese 11 (Etere 10). The revision corrects both and sets them Ready.
 - REMOVE is listed and not written (delete the line in the Etere app).
+
+## SacSewer (Sacramento Area Sewer District) 3Fold media plan (2026-12-15)
+
+- [x] Reader `sacsewer_parser.py`: table cells, columns by label, one flight per table,
+      row / Subtotal / CAMPAIGN SUMMARY reconciliation, two-daypart bonus = union line
+- [x] Automation `sacsewer_automation.py`: agency 3Fold (ANAGRAF 489 -> 203 @ 15%), NET
+      grossed up, Calendar, one contract per flight, per-flight "Enter this flight?" prompt
+- [x] Registered: enums, detection (before SacRT/LRCCD), orchestrator, processing service,
+      bridge (NET + rates_are_net, entered flights only), scan cache v29
+- [x] Tests (fixture + tamper), full suite green, January dry run rolled back (8 lines,
+      58 spots, gross $2,000.02 / net $1,700.00)
+- [ ] Lee: push + deploy, then enter January (`3Fold SacSewer 2701`)
+- [ ] April - May flight HELD: its dayparts follow a program grid change that is not in
+      the language windows yet (Filipino 7a-9a, Vietnamese 5p-7p, Mandarin 7p-9:30p)
+
+**Review:** the plan was routed to the LRCCD reader because `3foldcomm.com` alone decides
+LRCCD; the client is now the definer for this type, as it is for SacRT.
