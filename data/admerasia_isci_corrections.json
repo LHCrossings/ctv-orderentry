@@ -1,0 +1,16 @@
+{
+  "07-MD10-2701VT": {
+    "source": "Admerasia email 12/15/2026, EVM Jan 1 Vietnamese ISCI confirmation",
+    "replace": {
+      "MCIV119526VH": "MCIV149526VH",
+      "MCIV149526VH": "MCIV148526VH"
+    }
+  },
+  "06-MD10-2701VT": {
+    "source": "Admerasia email 12/15/2026, EVM Jan 1 Vietnamese ISCI confirmation",
+    "replace": {
+      "MCIV119526VH": "MCIV149526VH",
+      "MCIV149526VH": "MCIV148526VH"
+    }
+  }
+}

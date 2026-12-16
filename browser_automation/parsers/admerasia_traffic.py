@@ -17,18 +17,20 @@ from dataclasses import dataclass, field
 from datetime import date
 
 try:
+    from . import admerasia_isci_corrections as isci_corrections
     from . import admerasia_parser as _ap
+    from .admerasia_positional import read_grid as _ap_read_grid
     from .admerasia_traffic_color import read_color_grid
     from .admerasia_traffic_legend import read_text_legend
     from .admerasia_traffic_match import length_keyed_legend, match_creatives
-    from .admerasia_positional import read_grid as _ap_read_grid
     from .admerasia_vision import extract_grid, extract_isci_legend
 except ImportError:
+    import admerasia_isci_corrections as isci_corrections
     import admerasia_parser as _ap
+    from admerasia_positional import read_grid as _ap_read_grid
     from admerasia_traffic_color import read_color_grid
     from admerasia_traffic_legend import read_text_legend
     from admerasia_traffic_match import length_keyed_legend, match_creatives
-    from admerasia_positional import read_grid as _ap_read_grid
     from admerasia_vision import extract_grid, extract_isci_legend
 
 try:
@@ -276,6 +278,15 @@ def resolve_traffic(pdf_path: str, cur, legend=None) -> TrafficResult:
                 "(language cannot be resolved from a vision legend)"
             )
             legend = extract_isci_legend(pdf_path).rows
+    # The agency can correct the IO's ISCIs by email (admerasia_isci_corrections).
+    correction = isci_corrections.load(order_no)
+    if correction:
+        try:
+            legend, c_msgs = isci_corrections.apply(legend, correction)
+        except ValueError as exc:
+            res.warnings.append(str(exc))
+            return res
+        res.warnings.extend(c_msgs)
     # dicts, not tuples — the shape grows as the legend gains fields (language, title)
     # and positional unpacking at the consumer breaks silently when it does.
     res.legend = [

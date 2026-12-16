@@ -136,6 +136,7 @@ Thumbs.db
 data/*
 !data/edi_templates/
 !data/edi_templates/*.json
+!data/admerasia_isci_corrections.json
 
 # Incoming orders — local only, not synced
 incoming/
