@@ -11,6 +11,11 @@ from typing import List, Optional
 
 import pdfplumber
 
+try:
+    from .traffic_dates import infer_year
+except ImportError:  # loaded as a plain module
+    from traffic_dates import infer_year
+
 
 @dataclass
 class RpmTrafficSpot:
@@ -31,18 +36,18 @@ class RpmTrafficInstruction:
     spots: List[RpmTrafficSpot] = field(default_factory=list)
 
 
-def _parse_end_date(run_str: str) -> Optional[str]:
-    """Extract end date from 'ASAP – 6/14' → '2026-06-14' (nearest future date)."""
-    import datetime
+def _parse_end_date(run_str: str, today=None) -> Optional[str]:
+    """Extract end date from 'ASAP – 6/14' → '2026-06-14'.
+
+    The year is the nearest one that puts the date not more than a month in the
+    past (``traffic_dates.infer_year``), so a sheet dropped a few days after its
+    end date keeps this year and a January date read in December is next year.
+    """
     m = re.search(r'(\d{1,2})/(\d{1,2})', run_str)
     if not m:
         return None
     month, day = int(m.group(1)), int(m.group(2))
-    today = datetime.date.today()
-    candidate = today.replace(month=month, day=day)
-    if candidate < today:
-        candidate = candidate.replace(year=today.year + 1)
-    return candidate.strftime('%Y-%m-%d')
+    return f"{infer_year(month, day, today):04d}-{month:02d}-{day:02d}"
 
 
 def parse_rpm_traffic_pdf(pdf_bytes: bytes) -> RpmTrafficInstruction:

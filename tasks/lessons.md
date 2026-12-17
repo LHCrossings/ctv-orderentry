@@ -3655,6 +3655,13 @@ year-less strings (flight END's year for every week: "Dec 28" -> 12/28/2027). Sa
 3. Repair pattern (nothing placed): re-parse with the fixed parser, match the contract's lines
    to the plan one for one, write all four date columns, reload blocks, rebuild day revenue
    (`scripts/repair_daviselen_toyota_2701_dates.py`).
+4. **Recurrence a week later (Tatari Better Sleep week of 1/4/27, dropped 12/17):** step 2 said
+   "grep the parsers" and I swept the ORDER parsers only. The Tatari TRAFFIC parser prints
+   month/day and took `date.today().year`, so the flight read 1/4/2026. Lee's rule for every
+   year-less traffic date: it is never more than a month late, so take the nearest year that
+   puts it no more than a month in the past (`parsers/traffic_dates.infer_year`, used by Tatari
+   and RPM; `tests/unit/test_traffic_year_inference.py`). A year the document PRINTS stays as
+   printed. A sweep for a date assumption covers order parsers AND traffic parsers.
 
 ## A Gather That Asks "Which Estimates" and a Processor That Asks It Again Are Two Owners of One Answer — the Handler Makes ONE Call With the Gathered Dict, and an Estimate With 0 Lines Refuses at the Gather
 

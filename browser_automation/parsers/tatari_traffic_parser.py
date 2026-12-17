@@ -21,6 +21,11 @@ from typing import List, Optional, Sequence, Tuple
 
 import pdfplumber
 
+try:
+    from .traffic_dates import infer_year
+except ImportError:  # loaded as a plain module
+    from traffic_dates import infer_year
+
 
 @dataclass
 class TatariSpot:
@@ -78,11 +83,16 @@ class TatariTrafficInstruction:
     periods: List[TatariPeriod] = field(default_factory=list)
 
 
-def _parse_date(part: str, year: int) -> Optional[str]:
+def _parse_date(
+    part: str, year: Optional[int], today: Optional[datetime.date] = None
+) -> Optional[str]:
+    """'1/4' -> '2027-01-04'. ``year`` None = infer it (traffic_dates.infer_year)."""
     m = re.match(r"^(\d{1,2})/(\d{1,2})$", part.strip())
     if not m:
         return None
     month, day = int(m.group(1)), int(m.group(2))
+    if year is None:
+        year = infer_year(month, day, today)
     return f"{year:04d}-{month:02d}-{day:02d}"
 
 
@@ -121,7 +131,9 @@ def _page_spots(tables: List[list]) -> List[TatariSpot]:
     return spots
 
 
-def _page_flight(tables: List[list], year: int) -> Optional[Tuple[str, str, str, str]]:
+def _page_flight(
+    tables: List[list], year: Optional[int], today: Optional[datetime.date] = None
+) -> Optional[Tuple[str, str, str, str]]:
     """The page's Flight window from its Description / Buy Type / Flight table.
 
     Several rows on one page (one per daypart) share the page's rotation, so the
@@ -146,12 +158,17 @@ def _page_flight(tables: List[list], year: int) -> Optional[Tuple[str, str, str,
             if not m:
                 continue
             from_disp, to_disp = m.group(1), m.group(2) or m.group(1)
-            from_sql = _parse_date(from_disp, year)
-            to_sql = _parse_date(to_disp, year)
-            if not from_sql or not to_sql:
+            from_sql = _parse_date(from_disp, year, today)
+            if not from_sql:
                 continue
-            if to_sql < from_sql:  # a week that crosses New Year (12/29 - 01/04)
-                to_sql = _parse_date(to_disp, year + 1)
+            # The end takes the START's year, so one flight is never split by the
+            # inference; a week that crosses New Year (12/29 - 01/04) ends a year on.
+            from_year = int(from_sql[:4])
+            to_sql = _parse_date(to_disp, from_year)
+            if not to_sql:
+                continue
+            if to_sql < from_sql:
+                to_sql = _parse_date(to_disp, from_year + 1)
             windows.append((from_sql, to_sql, from_disp, to_disp))
     if not windows:
         return None
@@ -180,7 +197,11 @@ def _group_periods(spots: List[TatariSpot]) -> List[TatariPeriod]:
     return periods
 
 
-def build_instruction(pages: Sequence[PageData], year: int) -> TatariTrafficInstruction:
+def build_instruction(
+    pages: Sequence[PageData],
+    year: Optional[int] = None,
+    today: Optional[datetime.date] = None,
+) -> TatariTrafficInstruction:
     """Assemble the instruction from every page's (text, tables).
 
     Each page that carries an ISCI table is one flight: its spots take the page's
@@ -201,7 +222,7 @@ def build_instruction(pages: Sequence[PageData], year: int) -> TatariTrafficInst
                     break
 
         page_spots = _page_spots(tables)
-        flight = _page_flight(tables, year)
+        flight = _page_flight(tables, year, today)
         if page_spots and flight is None:
             raise ValueError(
                 f"page {page_no} lists {len(page_spots)} ISCI row(s) but no Flight "
@@ -243,17 +264,16 @@ def build_instruction(pages: Sequence[PageData], year: int) -> TatariTrafficInst
 
 
 def parse_tatari_traffic_pdf(
-    pdf_bytes: bytes, year: Optional[int] = None
+    pdf_bytes: bytes, year: Optional[int] = None, today: Optional[datetime.date] = None
 ) -> TatariTrafficInstruction:
     """Parse a Tatari traffic instructions PDF, EVERY page, via pdfplumber tables.
 
-    ``year`` is the flight year (the PDF prints month/day only); defaults to the
-    current year.
+    The PDF prints month/day only. ``year`` forces the flight year; when it is None
+    each flight start takes the nearest year that is not more than a month in the
+    past (``traffic_dates.infer_year``; ``today`` is for tests).
     """
-    if year is None:
-        year = datetime.date.today().year
     pages: List[PageData] = []
     with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
         for page in pdf.pages:
             pages.append((page.extract_text() or "", page.extract_tables()))
-    return build_instruction(pages, year)
+    return build_instruction(pages, year, today)
