@@ -46,6 +46,31 @@ def test_the_january_evm_orders_get_the_emailed_iscis(order):
     assert len(msgs) == 1 and "12/15/2026" in msgs[0]
 
 
+def test_the_january_evm_chinese_order_gets_the_emailed_iscis_per_language():
+    # 12/16 email: the IO (11-MD10-2701CT) prints both language blocks one creative off.
+    io = [
+        ("Cantonese", "MCIC101526VH", "SME"),
+        ("Cantonese", "MCIC097526VH", "Big Mac"),
+        ("Cantonese", "MCIC113526VH", "McNuggets"),
+        ("Mandarin", "MCIM135526VH", "SME"),
+        ("Mandarin", "MCIM121526VH", "Big Mac"),
+        ("Mandarin", "MCIM151526VH", "McNuggets"),
+    ]
+    legend = [
+        SimpleNamespace(isci_code=i, title=t, language=lang, duration_sec=15) for lang, i, t in io
+    ]
+    rows, msgs = corr.apply(legend, corr.load("11-MD10-2701CT"))
+    assert {(r.language, r.title): r.isci_code for r in rows} == {
+        ("Cantonese", "SME"): "MCIC101526VH",
+        ("Cantonese", "Big Mac"): "MCIC113526VH",
+        ("Cantonese", "McNuggets"): "MCIC112526VH",
+        ("Mandarin", "SME"): "MCIM135526VH",
+        ("Mandarin", "Big Mac"): "MCIM151526VH",
+        ("Mandarin", "McNuggets"): "MCIM150526VH",
+    }
+    assert len(msgs) == 1 and "12/16/2026" in msgs[0]
+
+
 def test_the_input_legend_is_not_changed():
     legend = _legend()
     corr.apply(legend, corr.load("07-MD10-2701VT"))
@@ -53,7 +78,7 @@ def test_the_input_legend_is_not_changed():
 
 
 def test_an_order_with_no_correction_is_left_alone():
-    assert corr.load("11-MD10-2701CT") is None
+    assert corr.load("99-MD10-2701CT") is None
     assert corr.load("") is None
 
 

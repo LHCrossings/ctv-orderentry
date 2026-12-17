@@ -12,5 +12,14 @@
       "MCIV119526VH": "MCIV149526VH",
       "MCIV149526VH": "MCIV148526VH"
     }
+  },
+  "11-MD10-2701CT": {
+    "source": "Admerasia email 12/16/2026, EVM Jan 1 Chinese ISCI clarification",
+    "replace": {
+      "MCIC097526VH": "MCIC113526VH",
+      "MCIC113526VH": "MCIC112526VH",
+      "MCIM121526VH": "MCIM151526VH",
+      "MCIM151526VH": "MCIM150526VH"
+    }
   }
 }
