@@ -16,10 +16,10 @@
 - One task per subagent for focused execution
 
 ### 3. Self-Improvement Loop
-- After ANY correction from the user: update `tasks/lessons.md` with the pattern
+- After ANY correction from the user: add a 1-3 line rule to `tasks/lessons.md` (under its topic) and the full story at the top of `tasks/lessons/<topic>.md`. Never put the full story in `tasks/lessons.md`: it loads every session
 - Write rules for yourself that prevent the same mistake
 - Ruthlessly iterate on these lessons until mistake rate drops
-- Review lessons at session start for relevant project
+- Review lessons at session start for relevant project; before work in a topic, open its story file in `tasks/lessons/` when a rule applies
 
 ### 4. Verification Before Done
 - Never mark a task complete without proving it works
@@ -58,7 +58,7 @@
 3. **Track Progress**: Mark items complete as you go
 4. **Explain Changes**: High-level summary at each step
 5. **Document Results**: Add review section to `tasks/todo.md`
-6. **Capture Lessons**: Update `tasks/lessons.md` after corrections
+6. **Capture Lessons**: After corrections, short rule in `tasks/lessons.md`, full story in `tasks/lessons/<topic>.md`
 
 ## Core Principles
 
