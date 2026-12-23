@@ -341,10 +341,19 @@ def _parse_week_header_dates(
     flight_month = flight_start.month if flight_start else 1
 
     def parse_dates_from_tokens(tokens: list[str]) -> list[date]:
+        # The columns print no year. The first takes the flight start's year;
+        # the year then comes from position: the columns ascend, so a month
+        # that falls back by half a year or more is the New Year (12/28 -> 1/4).
         result = []
         prev_month = flight_month
+        year = flight_year
         for tok in tokens:
-            d = _try_parse_date_token(tok, flight_year, flight_start, flight_end, prev_month)
+            d = _try_parse_date_token(tok, year, flight_start, flight_end, prev_month)
+            if d is not None and result and result[-1].month - d.month >= 6:
+                rolled = _try_parse_date_token(tok, year + 1, flight_start, flight_end, prev_month)
+                if rolled is not None:
+                    d = rolled
+                    year += 1
             if d is not None:
                 result.append(d)
                 prev_month = d.month
@@ -714,6 +723,16 @@ def parse_rpm_pdf(pdf_path: str) -> tuple[Optional[RPMOrder], list[RPMLine]]:
         week_dates = _parse_week_header_dates(text_lines, flight_start, flight_end)
         if week_dates:
             print(f"  Week dates: {[str(d) for d in week_dates]}")
+            if flight_start and flight_end:
+                outside = [
+                    d for d in week_dates
+                    if not (flight_start - timedelta(days=6) <= d <= flight_end)
+                ]
+                if outside:
+                    raise ValueError(
+                        f"week columns {[str(d) for d in outside]} are outside the flight "
+                        f"{flight_start} to {flight_end}; the order is not entered on wrong dates"
+                    )
         else:
             print("  Week dates: not found in header (will fall back to flight_start + week_idx)")
 
