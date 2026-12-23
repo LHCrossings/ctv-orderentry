@@ -48,6 +48,11 @@ class HLEstimate:
     week_start_dates: Optional[List[str]] = None
     order_number: str = ""
     revision: str = ""
+    # Brand Time Schedule header codes, as printed (CLIENT TOYT Toyota / PRODUCT NCTD ...)
+    client_code: str = ""
+    advertiser: str = ""
+    product_code: str = ""
+    product: str = ""
 
 
 def _ocr_page_hl(pdf_path: str, page_num: int) -> str:
@@ -737,10 +742,10 @@ def parse_hl_brand_time_schedule(pdf_path: str) -> HLEstimate:
         raise ValueError(f"{tag}: no ESTIMATE line.")
     estimate_number, estimate_detail = m.group(1).strip(), m.group(2).strip()
 
-    m = re.search(r"^PRODUCT\s+\S+[ \t]+(.+?)\s*$", all_text, re.MULTILINE)
-    product_name = m.group(1).strip() if m else ""
-    m = re.search(r"^CLIENT\s+\S+[ \t]+(.+?)\s*(?:Market\b|$)", all_text, re.MULTILINE)
-    client_name = m.group(1).strip() if m else ""
+    m = re.search(r"^PRODUCT\s+(\S+)[ \t]+(.+?)\s*$", all_text, re.MULTILINE)
+    product_code, product_name = (m.group(1).strip(), m.group(2).strip()) if m else ("", "")
+    m = re.search(r"^CLIENT\s+(\S+)[ \t]+(.+?)\s*(?:Market\b|$)", all_text, re.MULTILINE)
+    client_code, client_name = (m.group(1).strip(), m.group(2).strip()) if m else ("", "")
 
     m = re.search(r"\bMarket\s+(.+?)(?:\s+RTG\b|$)", all_text, re.MULTILINE)
     market_label = m.group(1).strip() if m else ""
@@ -1030,7 +1035,41 @@ def parse_hl_brand_time_schedule(pdf_path: str) -> HLEstimate:
         week_start_dates=[us(d) for d in all_weeks],
         order_number=order_number,
         revision=revision,
+        client_code=client_code,
+        advertiser=client_name,
+        product_code=product_code,
+        product=product_name,
     )
+
+
+def default_customer_ref(est: HLEstimate) -> str:
+    """Customer Order Ref. A Mediaocean order reads 'Est 0040, Order 545', the
+    same as Daviselen and Intertrend; a Strata order keeps the estimate number."""
+    if est.order_number:
+        return f"Est {est.estimate_number}, Order {est.order_number}"
+    return est.estimate_number
+
+
+def default_notes(est: HLEstimate) -> str:
+    """Contract note. A Mediaocean order carries the Daviselen block:
+
+        Order 545
+        CLIENT TOYT Toyota
+        PRODUCT NCTD Nor Cal Toyota Dealers Ad Assn
+        ESTIMATE 0040 27_TOY_JAN_TRAF_AM_T
+        CPE: TOYT/NCTD/0040
+
+    A Strata order keeps its description (empty when it has none).
+    """
+    if not est.order_number:
+        return est.description
+    out = [f"Order {est.order_number}"]
+    out.append(" ".join(x for x in ("CLIENT", est.client_code, est.advertiser) if x))
+    out.append(" ".join(x for x in ("PRODUCT", est.product_code, est.product) if x))
+    out.append(" ".join(x for x in ("ESTIMATE", est.estimate_number, est.description) if x))
+    if est.client_code and est.product_code and est.estimate_number:
+        out.append(f"CPE: {est.client_code}/{est.product_code}/{est.estimate_number}")
+    return "\n".join(out)
 
 
 if __name__ == '__main__':

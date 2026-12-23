@@ -84,6 +84,23 @@ def test_entry_plan_is_dated_from_the_week_columns(est):
     assert by_desc["(Line 14) T-Su 7p-12a BNS ROS"]["spot_code"] == h.SPOT_CODE_BONUS
 
 
+def test_customer_ref_and_notes_follow_the_mediaocean_pattern(est):
+    assert hp.default_customer_ref(est) == "Est 0040, Order 545"
+    assert hp.default_notes(est).split("\n") == [
+        "Order 545",
+        "CLIENT TOYT Toyota",
+        "PRODUCT NCTD Nor Cal Toyota Dealers Ad Assn",
+        "ESTIMATE 0040 27_TOY_JAN_TRAF_AM_T",
+        "CPE: TOYT/NCTD/0040",
+    ]
+
+
+def test_strata_order_keeps_its_old_ref_and_note():
+    strata = hp.HLEstimate("13933", "JAN26 Asian Cable", "1/5/2026", "2/1/2026", "c", "b", "m", [])
+    assert hp.default_customer_ref(strata) == "13933"
+    assert hp.default_notes(strata) == "JAN26 Asian Cable"
+
+
 def test_automation_maps_the_product_name_to_the_stored_customer():
     import hl_automation as h
 

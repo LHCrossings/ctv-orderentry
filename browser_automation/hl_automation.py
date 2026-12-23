@@ -26,6 +26,8 @@ from parsers.hl_parser import (
     HLLine,
     analyze_weekly_distribution,
     convert_hl_days_to_etere,
+    default_customer_ref,
+    default_notes,
     extract_language_from_program,
     format_time_for_description,
     parse_hl_pdf,
@@ -190,7 +192,7 @@ def _execute_order(pdf_path: str, user_input: dict) -> list[str]:
             else:
                 est_order_code = order_code
                 est_description = description
-            est_notes = estimate.description if estimate.description else est_description
+            est_notes = default_notes(estimate) or est_description
             market_code = _normalize_hl_market(estimate.market)
 
             flight_start = datetime.strptime(estimate.flight_start, "%m/%d/%Y").date()
@@ -212,7 +214,7 @@ def _execute_order(pdf_path: str, user_input: dict) -> list[str]:
                     description=est_description,
                     contract_date=flight_start,
                     contract_end_date=flight_end,
-                    customer_order_ref=estimate.estimate_number,
+                    customer_order_ref=default_customer_ref(estimate),
                     note=est_notes,
                     billing_type="agency",
                     agency_id=AGENCY_IDS["HL"],
@@ -624,6 +626,13 @@ def gather_hl_inputs(pdf_path: str) -> dict | None:
             est_code = _per_estimate_text(contract_code, est.estimate_number, e.estimate_number)
             est_desc = _per_estimate_text(description, est.estimate_number, e.estimate_number)
             print(f"  Est {e.estimate_number} → {est_code}  |  {est_desc}")
+
+    if est.order_number:  # Mediaocean order: show what goes on the contract header
+        for e in estimates:
+            print(f"\n[ORDER REF] {default_customer_ref(e)}")
+            print("[NOTES]")
+            for note_line in default_notes(e).split("\n"):
+                print(f"  {note_line}")
 
     # ── Revision detection ──
     is_revision = any(
