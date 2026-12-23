@@ -336,11 +336,19 @@ def _build_etere_lines(
     """
     from browser_automation.etere_client import EtereClient
 
+    # A Brand Time Schedule prints its own week columns: the lines are dated from
+    # them, and the period dates are only boundaries (a period can open mid-week).
+    week_dates = getattr(estimate, "week_start_dates", None)
     ranges = analyze_weekly_distribution(
         line.weekly_spots,
-        estimate.flight_start,
+        week_dates[0] if week_dates else estimate.flight_start,
         estimate.flight_end,
     )
+    if week_dates:
+        flight_start_dt = datetime.strptime(estimate.flight_start, "%m/%d/%Y")
+        for r in ranges:
+            if datetime.strptime(r["start_date"], "%m/%d/%Y") < flight_start_dt:
+                r["start_date"] = flight_start_dt.strftime("%m/%d/%Y")
 
     etere_days = convert_hl_days_to_etere(line.days)
 

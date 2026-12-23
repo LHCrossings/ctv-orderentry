@@ -8,7 +8,6 @@ import re
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
-import pdfplumber
 
 
 @dataclass
@@ -43,6 +42,12 @@ class HLEstimate:
     market: str
     lines: List[HLLine]
     rates_are_net: bool = False  # True when column header says "Net" instead of "Rate"/"Gross"
+    # Brand Time Schedule orders only: the Monday of each week column, MM/DD/YYYY,
+    # one per entry of every line's weekly_spots. The Strata reader leaves it None
+    # (its weeks are counted from flight_start).
+    week_start_dates: Optional[List[str]] = None
+    order_number: str = ""
+    revision: str = ""
 
 
 def _ocr_page_hl(pdf_path: str, page_num: int) -> str:
@@ -83,9 +88,16 @@ def parse_hl_pdf(pdf_path: str) -> List[HLEstimate]:
     Returns:
         List of HLEstimate objects, one per estimate number
     """
+    import pdfplumber  # local: the test suite swaps the module in sys.modules
+
     estimates = []
-    
+
     with pdfplumber.open(pdf_path) as pdf:
+        # One order type, two documents: the Strata IO (below) and the Mediaocean
+        # "Brand Time Schedule" H/L sends since the 2027 annual buy.
+        if any(is_brand_time_schedule(pg.extract_text() or "") for pg in pdf.pages):
+            return [parse_hl_brand_time_schedule(pdf_path)]
+
         current_estimate = None
         
         for page_num, page in enumerate(pdf.pages):
@@ -602,6 +614,423 @@ def analyze_weekly_distribution(weekly_spots: List[int], flight_start: str, flig
         })
     
     return ranges
+
+
+# ─── Brand Time Schedule (Mediaocean) reader ─────────────────────────────────
+#
+# Read by word position and mapped by HEADER LABEL. A week with no spots prints
+# nothing, so a "5" belongs to a week only by its x position under the day-number
+# header. The sheet is its own oracle: every line's week cells must add up to its
+# TOT, and the lines must add up to the "<station> TOT" row, or the reader refuses.
+
+_BTS_LABELS = ["LINE#", "DAY(S)", "TIME", "PROGRAM", "SIZE", "DP"]
+_BTS_DAY_TOKENS = {
+    "M": 0, "MO": 0, "MON": 0,
+    "TU": 1, "TUE": 1, "TUES": 1,
+    "W": 2, "WE": 2, "WED": 2,
+    "TH": 3, "THU": 3, "THUR": 3, "THURS": 3,
+    "F": 4, "FR": 4, "FRI": 4,
+    "SA": 5, "SAT": 5,
+    "SU": 6, "SUN": 6,
+}
+_BTS_DAY_OUT = ["M", "Tu", "W", "Th", "F", "Sa", "Su"]
+# Market label on the sheet -> the name hl_automation's market table knows.
+_BTS_MARKETS = [("SACRAMENTO", "SACRAMENTO"), ("SAN FRANCISCO", "SAN FRANCISCO")]
+
+
+def is_brand_time_schedule(text: str) -> bool:
+    """True for a page of the Mediaocean 'Brand Time Schedule' layout."""
+    return "Brand Time Schedule" in text and "PERIOD FROM" in text
+
+
+def _bts_days(raw: str, where: str) -> str:
+    """'M-F' -> 'MTuWThF', 'TU-SU' -> 'TuWThFSaSu', 'SAT' -> 'Sa', 'M,W,F' -> 'MWF'.
+
+    The result is the Strata reader's spelling, which convert_hl_days_to_etere
+    reads. The sheet's own 'TU-F' must not reach it: uppercase 'TU' reads as T+Su.
+    """
+    picked = set()
+    for part in re.split(r"[,/]", (raw or "").strip().upper()):
+        ends = part.split("-")
+        if len(ends) > 2 or any(e not in _BTS_DAY_TOKENS for e in ends):
+            raise ValueError(f"H/L Brand Time Schedule {where}: cannot read day pattern {raw!r}.")
+        a, b = _BTS_DAY_TOKENS[ends[0]], _BTS_DAY_TOKENS[ends[-1]]
+        d = a
+        while True:
+            picked.add(d)
+            if d == b:
+                break
+            d = (d + 1) % 7
+    return "".join(_BTS_DAY_OUT[d] for d in sorted(picked))
+
+
+def _bts_time(raw: str, where: str) -> str:
+    """'1-2P' -> '1:00p-2:00p', '630-7P' -> '6:30p-7:00p', '9P-12A' -> '9:00p-12:00a'.
+
+    A start with no A/P takes the end's, unless that would run backwards
+    ('11-1P' is 11a-1p, '9-12A' is 9p-12a). An unreadable window raises: the
+    time decides where the spots air, so it is never defaulted.
+    """
+    m = re.fullmatch(
+        r"(\d{1,2}?)(\d{2})?([APNM])?-(\d{1,2}?)(\d{2})?([APNM])", (raw or "").strip().upper()
+    )
+    if not m:
+        raise ValueError(f"H/L Brand Time Schedule {where}: cannot read time {raw!r}.")
+    sh, sm, smer, eh, em, emer = m.groups()
+    sh, eh = int(sh), int(eh)
+    if not (1 <= sh <= 12 and 1 <= eh <= 12 and int(sm or 0) < 60 and int(em or 0) < 60):
+        raise ValueError(f"H/L Brand Time Schedule {where}: cannot read time {raw!r}.")
+    mer = {"A": "a", "P": "p", "N": "p", "M": "a"}  # N = noon, M = midnight
+    end = mer[emer]
+    if smer:
+        start = mer[smer]
+    else:
+        other = "a" if end == "p" else "p"
+        s12, e12 = sh % 12, eh % 12
+        em_i, sm_i = int(em or 0), int(sm or 0)
+        backwards = (s12, sm_i) >= (e12, em_i)
+        start = other if backwards else end
+    return f"{sh}:{sm or '00'}{start}-{eh}:{em or '00'}{end}"
+
+
+def parse_hl_brand_time_schedule(pdf_path: str) -> HLEstimate:
+    """Parse an H/L 'Brand Time Schedule' insertion order into one HLEstimate."""
+    from datetime import date, timedelta
+    from decimal import Decimal
+
+    import pdfplumber
+
+    from browser_automation.parsers.crispin_parser import (
+        _CHARGE_RE,
+        _COL_TOL,
+        _MONTHS,
+        _centre,
+        _cluster_rows,
+        _pdf_money,
+        _pdf_num,
+    )
+
+    tag = "H/L Brand Time Schedule"
+    pad = 3.0  # a value sits at, or a hair right of, its header label's x0
+
+    with pdfplumber.open(pdf_path) as pdf:
+        pages = [(_cluster_rows(pg.extract_words()), pg.extract_text() or "") for pg in pdf.pages]
+    all_text = "\n".join(t for _, t in pages)
+
+    # ── Header: one labelled field at a time ─────────────────────────────────
+    def period(label: str) -> date:
+        m = re.search(label + r"\s+([A-Z]{3})(\d{1,2})/(\d{2})", all_text)
+        if not m or m.group(1) not in _MONTHS:
+            raise ValueError(f"{tag}: no readable PERIOD FROM ... TO ... line.")
+        return date(2000 + int(m.group(3)), _MONTHS[m.group(1)], int(m.group(2)))
+
+    flight_start = period(r"PERIOD FROM")
+    flight_end = period(r"PERIOD FROM\s+\S+\s+TO")
+    if flight_end < flight_start:
+        raise ValueError(f"{tag}: period ends {flight_end} before it starts {flight_start}.")
+
+    m = re.search(r"Brand Time Schedule\s*-\s*(\S+)", all_text)
+    station_code = m.group(1).strip() if m else ""
+
+    m = re.search(r"^ESTIMATE\s+(\S+)[ \t]*(.*)$", all_text, re.MULTILINE)
+    if not m:
+        raise ValueError(f"{tag}: no ESTIMATE line.")
+    estimate_number, estimate_detail = m.group(1).strip(), m.group(2).strip()
+
+    m = re.search(r"^PRODUCT\s+\S+[ \t]+(.+?)\s*$", all_text, re.MULTILINE)
+    product_name = m.group(1).strip() if m else ""
+    m = re.search(r"^CLIENT\s+\S+[ \t]+(.+?)\s*(?:Market\b|$)", all_text, re.MULTILINE)
+    client_name = m.group(1).strip() if m else ""
+
+    m = re.search(r"\bMarket\s+(.+?)(?:\s+RTG\b|$)", all_text, re.MULTILINE)
+    market_label = m.group(1).strip() if m else ""
+    market = next((out for key, out in _BTS_MARKETS if key in market_label.upper()), "")
+    if not market:
+        raise ValueError(
+            f"{tag}: unrecognised market {market_label!r}. Add it to _BTS_MARKETS; "
+            f"the market is never defaulted."
+        )
+
+    m = re.search(r"REVISION:\s*(\S+)", all_text)
+    revision = m.group(1).strip() if m else ""
+    m = re.search(r"Order#?\s*(\d+)", all_text)
+    order_number = (m.group(1).lstrip("0") or "0") if m else ""
+
+    # ── Column bands, from the first 'LINE# DAY(S) ...' header row ───────────
+    bands: Dict[str, Tuple[float, float]] = {}
+    tot_x0 = grid_x_min = 0.0
+    for rows, _ in pages:
+        for _top, words in rows:
+            xs = {}
+            for w in words:
+                if w["text"] in _BTS_LABELS + ["TOT"]:
+                    xs.setdefault(w["text"], w)
+            if "LINE#" not in xs or "DAY(S)" not in xs:
+                continue
+            missing = [lb for lb in _BTS_LABELS + ["TOT"] if lb not in xs]
+            if missing:
+                raise ValueError(
+                    f"{tag}: schedule header is missing column(s) {missing}. The layout "
+                    f"changed; refusing to guess by position."
+                )
+            tot_x0 = xs["TOT"]["x0"]
+            grid_x_min = xs["DP"]["x1"] + 1.0
+            edges = [(lb, xs[lb]["x0"]) for lb in _BTS_LABELS]
+            for i, (lb, x) in enumerate(edges):
+                nxt = edges[i + 1][1] if i + 1 < len(edges) else grid_x_min + pad
+                bands[lb] = (x - pad, nxt - pad)
+            break
+        if bands:
+            break
+    if not bands:
+        raise ValueError(f"{tag}: no 'LINE# DAY(S) ...' schedule header found.")
+
+    def band(words: List[dict], label: str) -> str:
+        lo, hi = bands[label]
+        return " ".join(w["text"] for w in words if lo <= w["x0"] < hi).strip()
+
+    def in_grid(w: dict) -> bool:
+        return w["x0"] >= grid_x_min and w["x0"] < tot_x0 - _COL_TOL
+
+    def week_date(month: int, day: int, where: str) -> date:
+        """The year comes from the order's period, not from the cell."""
+        for year in (flight_start.year - 1, flight_start.year, flight_end.year):
+            try:
+                d = date(year, month, day)
+            except ValueError:
+                continue
+            if flight_start - timedelta(days=6) <= d <= flight_end:
+                return d
+        raise ValueError(
+            f"{tag} {where}: week column {month}/{day} is outside the period "
+            f"{flight_start} to {flight_end}."
+        )
+
+    def cells(words: List[dict], weeks: List[Tuple[float, date]]) -> Dict[date, int]:
+        out = {d: 0 for _, d in weeks}
+        for w in words:
+            if not in_grid(w):
+                continue
+            val = _pdf_num(w["text"])
+            if val is None or val != val.to_integral_value():
+                continue
+            near = min(weeks, key=lambda c: abs(_centre(w) - c[0]))
+            if abs(_centre(w) - near[0]) > _COL_TOL:
+                raise ValueError(
+                    f"{tag}: the number {w['text']!r} at x={w['x0']:.0f} sits under no "
+                    f"week column."
+                )
+            out[near[1]] = int(val)
+        return out
+
+    def tail(words: List[dict]):
+        """(TOT, money, net?) from the two right-hand columns."""
+        spots = money = None
+        is_net = False
+        for w in words:
+            if w["x0"] < tot_x0 - _COL_TOL:
+                continue
+            val, net = _pdf_money(w["text"])
+            if val is None:
+                continue
+            if "." in w["text"]:
+                if money is None:
+                    money, is_net = val, net
+            elif spots is None:
+                spots = int(val)
+        return spots, money, is_net
+
+    # ── Walk every page: week-column headers, lines, station totals ──────────
+    weeks: Optional[List[Tuple[float, date]]] = None  # the header in force
+    grid: Dict[int, dict] = {}
+    totals: List[dict] = []
+
+    for pi, (rows, _) in enumerate(pages):
+        pending_months: Optional[List[dict]] = None
+        for top, words in rows:
+            where = f"p{pi + 1}"
+            gridw = [w for w in words if in_grid(w)]
+
+            # month row of a week-column header ('JAN JAN JAN JAN FEB')
+            if gridw and all(w["text"].upper() in _MONTHS for w in gridw):
+                pending_months = gridw
+                continue
+
+            # day-number row: pairs 1:1 with the month row above it
+            if pending_months is not None:
+                nums = [w for w in gridw if re.fullmatch(r"\d{1,2}", w["text"])]
+                months, pending_months = pending_months, None
+                if len(nums) != len(months):
+                    raise ValueError(
+                        f"{tag} {where}: {len(months)} month headers but {len(nums)} day "
+                        f"numbers; cannot align the week grid."
+                    )
+                weeks = []
+                for mo_w, dy_w in zip(months, nums):
+                    if abs(_centre(mo_w) - _centre(dy_w)) > _COL_TOL:
+                        raise ValueError(f"{tag} {where}: month and day headers do not line up.")
+                    weeks.append(
+                        (
+                            _centre(dy_w),
+                            week_date(_MONTHS[mo_w["text"].upper()], int(dy_w["text"]), where),
+                        )
+                    )
+                for a, b in zip(weeks, weeks[1:]):
+                    if (b[1] - a[1]).days != 7:
+                        raise ValueError(
+                            f"{tag} {where}: week columns {a[1]} and {b[1]} are not 7 days apart."
+                        )
+                continue
+
+            prog = band(words, "PROGRAM")
+
+            # '<station> TOT' row: the sheet's own totals
+            if station_code and prog.split()[:2] == [station_code, "TOT"]:
+                if weeks is None:
+                    raise ValueError(f"{tag} {where}: a totals row has no week header above it.")
+                spots, money, _net = tail(words)
+                totals.append({"cells": cells(words, weeks), "spots": spots, "money": money})
+                continue
+
+            line_no = band(words, "LINE#")
+            if not re.fullmatch(r"\d{1,4}", line_no):
+                continue
+            where = f"line {line_no}"
+            if weeks is None:
+                raise ValueError(f"{tag} {where}: no week-column header above this line.")
+            spots, money, is_net = tail(words)
+            if spots is None or money is None:
+                raise ValueError(
+                    f"{tag} {where}: cannot read the TOT / COST columns "
+                    f"(spots={spots}, cost={money})."
+                )
+            size = band(words, "SIZE")
+            sm = re.fullmatch(r"(\d*):(\d{2})", size)
+            if not sm:
+                raise ValueError(f"{tag} {where}: cannot read the spot length {size!r}.")
+            rec = {
+                "days": _bts_days(band(words, "DAY(S)"), where),
+                "time": _bts_time(band(words, "TIME"), where),
+                "program": prog,
+                "duration": int(sm.group(1) or 0) * 60 + int(sm.group(2)),
+                "dp": band(words, "DP"),
+                "rate": money,
+                "is_net": is_net,
+                "tot": spots,
+                "cells": cells(words, weeks),
+            }
+            got = sum(rec["cells"].values())
+            if got != spots:
+                raise ValueError(
+                    f"{tag} {where} ({prog}): the week columns add up to {got} but the "
+                    f"line's TOT says {spots}. A cell was misread; refusing to enter."
+                )
+            n = int(line_no)
+            if n not in grid:
+                grid[n] = rec
+                continue
+            # the same line under a later block of week columns (a long flight)
+            prev = grid[n]
+            for key in ("days", "time", "program", "duration", "rate", "is_net"):
+                if prev[key] != rec[key]:
+                    raise ValueError(
+                        f"{tag} {where}: {key} differs between week-column blocks "
+                        f"({prev[key]!r} / {rec[key]!r})."
+                    )
+            for d, v in rec["cells"].items():
+                if prev["cells"].get(d) and v and prev["cells"][d] != v:
+                    raise ValueError(f"{tag} {where}: week {d} read twice with different counts.")
+                prev["cells"][d] = max(prev["cells"].get(d, 0), v)
+            prev["tot"] += spots
+
+    if not grid:
+        raise ValueError(f"{tag}: no schedule lines found.")
+
+    # ── Net or gross: Mediaocean marks net money 'N120.00' ───────────────────
+    net = {n for n, r in grid.items() if r["is_net"]}
+    if net and len(net) != len(grid):
+        raise ValueError(f"{tag}: lines {sorted(net)} print NET money and the others gross.")
+    rates_are_net = bool(net)
+
+    # ── Reconcile against the sheet's own totals ─────────────────────────────
+    if not totals:
+        raise ValueError(f"{tag}: no '{station_code} TOT' row to reconcile against.")
+    for t in totals:
+        for d, want in t["cells"].items():
+            got = sum(r["cells"].get(d, 0) for r in grid.values())
+            if got != want:
+                raise ValueError(
+                    f"{tag}: week of {d} adds up to {got} across the lines but the "
+                    f"'{station_code} TOT' row says {want}."
+                )
+    got_spots = sum(r["tot"] for r in grid.values())
+    got_money = sum(r["rate"] * r["tot"] for r in grid.values())
+    want_spots = {sum(t["spots"] or 0 for t in totals), totals[-1]["spots"]}
+    if got_spots not in want_spots:
+        raise ValueError(
+            f"{tag}: {got_spots} spots read but '{station_code} TOT' says "
+            f"{totals[-1]['spots']}. A line was dropped; refusing to enter."
+        )
+    if not rates_are_net:  # a net sheet totals in gross; the spot check covers it
+        want_money = {sum(t["money"] or Decimal(0) for t in totals), totals[-1]["money"]}
+        if not any(w is not None and abs(got_money - w) <= Decimal("0.01") for w in want_money):
+            raise ValueError(
+                f"{tag}: the lines total ${got_money} but '{station_code} TOT' says "
+                f"${totals[-1]['money']}; refusing to enter."
+            )
+
+    # ── One contiguous run of weeks for every line ───────────────────────────
+    all_weeks = sorted({d for r in grid.values() for d in r["cells"]})
+    for a, b in zip(all_weeks, all_weeks[1:]):
+        if (b - a).days != 7:
+            raise ValueError(f"{tag}: week columns {a} and {b} are not 7 days apart.")
+
+    def us(d: date) -> str:
+        return f"{d.month}/{d.day}/{d.year}"
+
+    lines: List[HLLine] = []
+    for n in sorted(grid):
+        r = grid[n]
+        language = extract_language_from_program(r["program"])
+        if language == "Unknown" and _CHARGE_RE.search(r["program"]):
+            raise ValueError(
+                f"{tag} line {n}: {r['program']!r} names a cost, not a program. A "
+                f"non-airtime charge is not entered as an airtime line; enter it by hand."
+            )
+        lines.append(
+            HLLine(
+                station=station_code or "CRTV",
+                days=r["days"],
+                daypart=r["dp"],
+                time=r["time"],
+                program=r["program"],
+                duration=r["duration"],
+                weekly_spots=[r["cells"].get(d, 0) for d in all_weeks],
+                rate=float(r["rate"]),
+                total_spots=r["tot"],
+                total_cost=float(r["rate"] * r["tot"]),
+                line_number=n,
+            )
+        )
+
+    description = estimate_detail
+    if revision and revision.upper() != "ORIGINAL":
+        description = f"{estimate_detail} Revision {revision}".strip()
+
+    return HLEstimate(
+        estimate_number=estimate_number,
+        description=description,
+        flight_start=us(flight_start),
+        flight_end=us(flight_end),
+        client=product_name or client_name or "Unknown",
+        buyer="Unknown",
+        market=market,
+        lines=lines,
+        rates_are_net=rates_are_net,
+        week_start_dates=[us(d) for d in all_weeks],
+        order_number=order_number,
+        revision=revision,
+    )
 
 
 if __name__ == '__main__':

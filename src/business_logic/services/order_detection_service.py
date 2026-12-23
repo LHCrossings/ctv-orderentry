@@ -90,6 +90,11 @@ class OrderDetectionService:
         if self._is_crispin_io(first_page_text, second_page_text):
             return OrderType.CRISPIN
 
+        # H/L Brand Time Schedule (the 2027 annual buy; before Intertrend/Daviselen,
+        # which share the layout). Page 1 is a bare cover, so read the schedule page.
+        if self._is_hl_brand_time_schedule(first_page_text, second_page_text):
+            return OrderType.HL
+
         # Intertrend (check before Daviselen — both use Brand Time Schedule format)
         if self._is_intertrend(first_page_text):
             return OrderType.INTERTREND
@@ -505,6 +510,16 @@ class OrderDetectionService:
                 continue
             upper = page.upper()
             if "BRAND TIME SCHEDULE" in upper and "CRISPIN" in upper:
+                return True
+        return False
+
+    def _is_hl_brand_time_schedule(self, first_page: str, second_page: str | None) -> bool:
+        """H/L's Mediaocean IO: "Brand Time Schedule" + "H/L AGENCY" on one page."""
+        for page in (first_page, second_page):
+            if not page:
+                continue
+            upper = page.upper()
+            if "BRAND TIME SCHEDULE" in upper and re.search(r"\bH/L\s+AGENCY\b", upper):
                 return True
         return False
 
