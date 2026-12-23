@@ -73,6 +73,23 @@ HL_MARKET_MAPPING = {
 }
 
 
+# The Mediaocean IO (H/L's format since the 2027 annual buy) prints the product
+# name where the Strata IO printed the client. Both are the same Etere customer,
+# so the stored name, its customer ID and its naming templates apply (Lee 12/23).
+HL_CLIENT_ALIASES = {
+    "nor cal toyota dealers ad assn": "Northern California Dealers Association",
+}
+
+
+def _parse_estimates(pdf_path: str) -> list[HLEstimate]:
+    """parse_hl_pdf, with each client name mapped to its stored customer name."""
+    estimates = parse_hl_pdf(pdf_path)
+    for est in estimates:
+        key = " ".join((est.client or "").lower().split())
+        est.client = HL_CLIENT_ALIASES.get(key, est.client)
+    return estimates
+
+
 def _normalize_hl_market(market_text: str) -> str:
     market_upper = market_text.upper().strip()
     return HL_MARKET_MAPPING.get(market_upper, "SFO")
@@ -134,7 +151,7 @@ def _execute_order(pdf_path: str, user_input: dict) -> list[str]:
     print(f"Processing H&L Partners Order: {pdf_path}")
     print(f"{'='*60}\n")
 
-    estimates = parse_hl_pdf(pdf_path)
+    estimates = _parse_estimates(pdf_path)
     if not estimates:
         print("[H&L] ✗ No estimates found in PDF")
         return []
@@ -398,7 +415,7 @@ def _resolve_customer_id(pdf_path: str) -> tuple[Optional[int], None]:
     Falls back to manual entry if not found.
     """
     try:
-        estimates = parse_hl_pdf(pdf_path)
+        estimates = _parse_estimates(pdf_path)
         client_name = estimates[0].client if estimates else None
     except Exception:
         client_name = None
@@ -524,7 +541,7 @@ def get_hl_defaults(pdf_path: str) -> tuple[str, str]:
     )
 
     try:
-        estimates = parse_hl_pdf(pdf_path)
+        estimates = _parse_estimates(pdf_path)
         if not estimates:
             return ("HL Order", "H&L Partners Order")
 
@@ -571,7 +588,7 @@ def gather_hl_inputs(pdf_path: str) -> dict | None:
 
     print("\n[PARSE] Reading PDF...")
     try:
-        estimates = parse_hl_pdf(pdf_path)
+        estimates = _parse_estimates(pdf_path)
     except Exception as e:
         print(f"[PARSE] ✗ Failed: {e}")
         return None

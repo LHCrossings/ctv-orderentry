@@ -84,6 +84,13 @@ def test_entry_plan_is_dated_from_the_week_columns(est):
     assert by_desc["(Line 14) T-Su 7p-12a BNS ROS"]["spot_code"] == h.SPOT_CODE_BONUS
 
 
+def test_automation_maps_the_product_name_to_the_stored_customer():
+    import hl_automation as h
+
+    est = h._parse_estimates(FIXTURE)[0]
+    assert est.client == "Northern California Dealers Association"
+
+
 @pytest.mark.parametrize(
     "raw, want",
     [
