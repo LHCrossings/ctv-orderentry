@@ -740,7 +740,9 @@ def parse_hl_brand_time_schedule(pdf_path: str) -> HLEstimate:
     m = re.search(r"^ESTIMATE\s+(\S+)[ \t]*(.*)$", all_text, re.MULTILINE)
     if not m:
         raise ValueError(f"{tag}: no ESTIMATE line.")
-    estimate_number, estimate_detail = m.group(1).strip(), m.group(2).strip()
+    # Leading zeros dropped, as the Daviselen reader does ('0040' -> '40', Lee 12/23).
+    estimate_number = m.group(1).strip().lstrip("0") or "0"
+    estimate_detail = m.group(2).strip()
 
     m = re.search(r"^PRODUCT\s+(\S+)[ \t]+(.+?)\s*$", all_text, re.MULTILINE)
     product_code, product_name = (m.group(1).strip(), m.group(2).strip()) if m else ("", "")
@@ -1043,7 +1045,7 @@ def parse_hl_brand_time_schedule(pdf_path: str) -> HLEstimate:
 
 
 def default_customer_ref(est: HLEstimate) -> str:
-    """Customer Order Ref. A Mediaocean order reads 'Est 0040, Order 545', the
+    """Customer Order Ref. A Mediaocean order reads 'Est 40, Order 545', the
     same as Daviselen and Intertrend; a Strata order keeps the estimate number."""
     if est.order_number:
         return f"Est {est.estimate_number}, Order {est.order_number}"
@@ -1056,8 +1058,8 @@ def default_notes(est: HLEstimate) -> str:
         Order 545
         CLIENT TOYT Toyota
         PRODUCT NCTD Nor Cal Toyota Dealers Ad Assn
-        ESTIMATE 0040 27_TOY_JAN_TRAF_AM_T
-        CPE: TOYT/NCTD/0040
+        ESTIMATE 40 27_TOY_JAN_TRAF_AM_T
+        CPE: TOYT/NCTD/40
 
     A Strata order keeps its description (empty when it has none).
     """

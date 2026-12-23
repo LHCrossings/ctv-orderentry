@@ -33,7 +33,7 @@ def est():
 
 
 def test_header(est):
-    assert est.estimate_number == "0040"
+    assert est.estimate_number == "40"  # as Daviselen: no leading zeros
     assert est.order_number == "545"
     assert est.description == "27_TOY_JAN_TRAF_AM_T"
     assert est.client == "Nor Cal Toyota Dealers Ad Assn"
@@ -85,13 +85,13 @@ def test_entry_plan_is_dated_from_the_week_columns(est):
 
 
 def test_customer_ref_and_notes_follow_the_mediaocean_pattern(est):
-    assert hp.default_customer_ref(est) == "Est 0040, Order 545"
+    assert hp.default_customer_ref(est) == "Est 40, Order 545"
     assert hp.default_notes(est).split("\n") == [
         "Order 545",
         "CLIENT TOYT Toyota",
         "PRODUCT NCTD Nor Cal Toyota Dealers Ad Assn",
-        "ESTIMATE 0040 27_TOY_JAN_TRAF_AM_T",
-        "CPE: TOYT/NCTD/0040",
+        "ESTIMATE 40 27_TOY_JAN_TRAF_AM_T",
+        "CPE: TOYT/NCTD/40",
     ]
 
 
