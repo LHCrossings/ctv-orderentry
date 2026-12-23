@@ -31,7 +31,7 @@ if str(_src_path) not in sys.path:
 
 from parsers.misfit_parser import (
     MisfitOrder,
-    _parse_week_date,
+    week_dates_full,
     analyze_weekly_distribution,
     parse_misfit_pdf,
     prompt_for_spot_duration,
@@ -311,10 +311,7 @@ def _create_misfit_contract_direct(
                 time_from, time_to = EtereClient.parse_time_range(time)
                 time_range = f"{time_from}-{time_to}"
 
-                converted_week_dates = [
-                    _parse_week_date(week, order.date)
-                    for week in order.week_start_dates
-                ]
+                converted_week_dates = week_dates_full(order.week_start_dates, order.date)
                 ranges = analyze_weekly_distribution(
                     line.weekly_spots,
                     converted_week_dates,

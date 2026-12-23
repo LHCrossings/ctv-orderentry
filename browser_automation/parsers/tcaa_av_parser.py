@@ -14,6 +14,11 @@ from typing import List, Optional, Tuple
 
 import pdfplumber
 
+try:  # package import (app, tests) or script import (parsers/ on sys.path)
+    from .week_years import guess_year
+except ImportError:  # pragma: no cover
+    from week_years import guess_year
+
 # ---------------------------------------------------------------------------
 # Data structures
 # ---------------------------------------------------------------------------
@@ -127,8 +132,12 @@ def _parse_week_header(line: str) -> Optional[List[str]]:
     return dates if len(dates) == NUM_WEEK_COLS else None
 
 
-def _parse_flight_dates(line: str, year: int) -> Optional[Tuple[str, str]]:
-    """Parse 'May 1st through May 31' → ('05/01/2026', '05/31/2026')."""
+def _parse_flight_dates(line: str, year: Optional[int]) -> Optional[Tuple[str, str]]:
+    """Parse 'May 1st through May 31' → ('05/01/2026', '05/31/2026').
+
+    `year` is the file name's year, the START's. With no year on the file name the start
+    is the occurrence nearest today. An end that reads before the start is in the next
+    year ('December 15 through January 10')."""
     m = re.search(
         r'(\w+)\s+(\d+)(?:st|nd|rd|th)?\s+through\s+(\w+)\s+(\d+)',
         line, re.IGNORECASE,
@@ -139,9 +148,13 @@ def _parse_flight_dates(line: str, year: int) -> Optional[Tuple[str, str]]:
     em = MONTH_ABBR.get(m.group(3).capitalize())
     if not sm or not em:
         return None
+    sd, ed = int(m.group(2)), int(m.group(4))
+    if year is None:
+        year = guess_year(sm, sd, prefer_monday=False)
+    end_year = year + (1 if (em, ed) < (sm, sd) else 0)
     return (
-        f"{sm:02d}/{int(m.group(2)):02d}/{year}",
-        f"{em:02d}/{int(m.group(4)):02d}/{year}",
+        f"{sm:02d}/{sd:02d}/{year}",
+        f"{em:02d}/{ed:02d}/{end_year}",
     )
 
 
@@ -206,7 +219,7 @@ def parse_toyota_av_pdf(pdf_path: str) -> ToyotaAVOrder:
 
     # Infer year from filename (e.g. "_2026.pdf")
     year_m = re.search(r'_(\d{4})', path.name)
-    year = int(year_m.group(1)) if year_m else 2026
+    year = int(year_m.group(1)) if year_m else None
 
     with pdfplumber.open(path) as pdf:
         page = pdf.pages[0]

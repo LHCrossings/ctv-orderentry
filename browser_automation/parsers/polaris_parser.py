@@ -39,6 +39,7 @@ if str(_project_root) not in sys.path:
     sys.path.insert(0, str(_project_root))
 
 from browser_automation.day_utils import to_etere
+from browser_automation.parsers.week_years import guess_year
 
 # ─────────────────────────────────────────────────────────────────────────────
 # MARKET DETECTION
@@ -75,34 +76,24 @@ def _parse_flight_dates(raw: str, year: int | None = None) -> tuple[str, str]:
     """
     Parse "4/16 THROUGH 4/20" or "9/29-10/5" → ("4/16/<year>", "4/20/<year>").
 
-    Year is the sheet's own year cell when the caller found one; otherwise
-    the current year, advanced to the following year if the computed end
-    date has already passed.
+    Year is the sheet's own year cell when the caller found one; otherwise the
+    start is the occurrence nearest today. The end is never before the start.
     """
     parts = re.findall(r'\d{1,2}/\d{1,2}', raw)
     today = date.today()
-    if year is not None and len(parts) >= 2:
-        m1, d1 = parts[0].split('/')
-        m2, d2 = parts[1].split('/')
-        return (f"{int(m1)}/{int(d1)}/{year}", f"{int(m2)}/{int(d2)}/{year}")
-    year = today.year
-
     if len(parts) < 2:
-        return (f"{today.month}/{today.day}/{year}", f"{today.month}/{today.day}/{year}")
+        if year is not None:
+            raise ValueError(f"Polaris schedule: flight date {raw!r} is not a range")
+        return (f"{today.month}/{today.day}/{today.year}", f"{today.month}/{today.day}/{today.year}")
 
-    def _to_date(md: str, yr: int) -> date:
-        m, d = md.split('/')
-        return date(yr, int(m), int(d))
-
-    start = _to_date(parts[0], year)
-    end   = _to_date(parts[1], year)
-
-    if end < today:
-        year += 1
-        start = _to_date(parts[0], year)
-        end   = _to_date(parts[1], year)
-
-    return (f"{start.month}/{start.day}/{year}", f"{end.month}/{end.day}/{year}")
+    (m1, d1), (m2, d2) = (tuple(int(x) for x in p.split('/')) for p in parts[:2])
+    if year is None:
+        # No year on the sheet: the start is the occurrence nearest today.
+        year = guess_year(m1, d1, today, prefer_monday=False)
+    # The year is the START's. An end that reads before the start is in the next year
+    # ("12/28-1/3").
+    end_year = year + (1 if (m2, d2) < (m1, d1) else 0)
+    return (f"{m1}/{d1}/{year}", f"{m2}/{d2}/{end_year}")
 
 
 

@@ -210,15 +210,18 @@ def _parse_flight_range(date_range: str, year: int) -> tuple[str, str]:
         sm = _MONTH_NUMS.get(m.group(1).lower()[:3], 0)
         em = _MONTH_NUMS.get(m.group(3).lower()[:3], 0)
         if sm and em:
+            # `year` is the START's: an end month before the start month is next year's.
+            ey = year + (1 if em < sm else 0)
             return (f'{sm:02d}/{int(m.group(2)):02d}/{year}',
-                    f'{em:02d}/{int(m.group(4)):02d}/{year}')
+                    f'{em:02d}/{int(m.group(4)):02d}/{ey}')
     m = re.search(r'([A-Za-z]+)\s+through\s+([A-Za-z]+)', s)
     if m:
         sm = _MONTH_NUMS.get(m.group(1).lower()[:3], 0)
         em = _MONTH_NUMS.get(m.group(2).lower()[:3], 0)
         if sm and em:
+            ey = year + (1 if em < sm else 0)
             return (f'{sm:02d}/01/{year}',
-                    f'{em:02d}/{monthrange(year, em)[1]:02d}/{year}')
+                    f'{em:02d}/{monthrange(ey, em)[1]:02d}/{ey}')
     return '', ''
 
 
@@ -241,10 +244,16 @@ def _build_month_columns(
         except ValueError:
             pass
 
+    prev_mn = None
     for i, label in enumerate(labels):
         mn = _month_num(label)
         if not mn:
             continue
+        # `year` is the first column's: a month before the one ahead of it is next year's
+        # (November, December, January).
+        if prev_mn is not None and mn < prev_mn:
+            year += 1
+        prev_mn = mn
         last_day = monthrange(year, mn)[1]
         end_date = f'{mn:02d}/{last_day:02d}/{year}'
 

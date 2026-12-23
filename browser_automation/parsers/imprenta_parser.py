@@ -32,6 +32,11 @@ from typing import Optional
 
 import openpyxl
 
+try:  # package import (app, tests) or script import (parsers/ on sys.path)
+    from .week_years import guess_year, roll_years
+except ImportError:  # pragma: no cover
+    from week_years import guess_year, roll_years
+
 # ── Market name → Etere code ─────────────────────────────────────────────────
 _MARKET_MAP: dict[str, str] = {
     "central valley": "CVC",
@@ -124,14 +129,14 @@ def _parse_pdf_date(s: str) -> Optional[date]:
             return datetime.strptime(s, fmt).date()
         except ValueError:
             continue
-    # Handle "DD-Mon" format (no year — use current year)
+    # Handle "DD-Mon" format (no year: the occurrence nearest today, a Monday first)
     import calendar as _cal
     m = re.match(r'^(\d{1,2})-([A-Za-z]{3,9})$', s)
     if m:
         try:
             mon = list(_cal.month_abbr).index(m.group(2).capitalize()[:3])
             if mon > 0:
-                return date(datetime.now().year, mon, int(m.group(1)))
+                return date(guess_year(mon, int(m.group(1))), mon, int(m.group(1)))
         except (ValueError, IndexError):
             pass
     return None
@@ -574,7 +579,8 @@ def _parse_imprenta_pdf(
                                 date_hits.append((col_i, d))
                     if len(date_hits) >= 2:
                         date_hits.sort(key=lambda x: x[0])
-                        dates_seq = [d for _, d in date_hits]
+                        # year-less columns: the year by position (28-Dec, 4-Jan)
+                        dates_seq = roll_years([d for _, d in date_hits])
                         if all(
                             (dates_seq[i + 1] - dates_seq[i]).days == 7
                             for i in range(len(dates_seq) - 1)

@@ -42,6 +42,11 @@ from typing import Optional
 
 import pdfplumber
 
+try:  # package import (app, tests) or script import (parsers/ on sys.path)
+    from .week_years import guess_year, roll_year_strings
+except ImportError:  # pragma: no cover
+    from week_years import guess_year, roll_year_strings
+
 
 @dataclass(frozen=True)
 class CharmaineWeekColumn:
@@ -162,7 +167,7 @@ def parse_flight_dates(header_text: str, year: int) -> tuple[str, str]:
         end_raw = simple_through.group(2).strip()
         start_date = _parse_flexible_date(start_raw, year)
         end_date = _parse_flexible_date(end_raw, year)
-        return start_date, end_date
+        return _range_in_order(start_date, end_date)
 
     # Try "Week of {start} through {end}"
     match = re.search(
@@ -177,8 +182,32 @@ def parse_flight_dates(header_text: str, year: int) -> tuple[str, str]:
     
     start_date = _parse_flexible_date(start_raw, year)
     end_date = _parse_flexible_date(end_raw, year)
-    
+
+    return _range_in_order(start_date, end_date)
+
+
+def _range_in_order(start_date: str, end_date: str) -> tuple[str, str]:
+    """Both ends were given one year. An end before its start is in the next year
+    ("11/30 through 1/10")."""
+    if start_date and end_date:
+        start_date, end_date = roll_year_strings([start_date, end_date])
+        s = datetime.strptime(start_date, "%m/%d/%Y")
+        e = datetime.strptime(end_date, "%m/%d/%Y")
+        if e < s:
+            end_date = e.replace(year=e.year + 1).strftime("%m/%d/%Y")
     return start_date, end_date
+
+
+def _year_for_columns(week_labels: list[str], year: int, year_printed: bool) -> int:
+    """The year of the first week column. A year printed on the document stands. With no
+    year anywhere the first column is the occurrence nearest today (a Monday wins), not
+    "the current year": a 4-Jan order entered on 12/23 is next year's."""
+    if year_printed:
+        return year
+    for col in parse_week_column_dates(week_labels, 2000):
+        if col.start_date:
+            return guess_year(int(col.start_date[0:2]), int(col.start_date[3:5]))
+    return year
 
 
 def _normalize_date_mmddyyyy(date_str: str) -> str:
@@ -278,8 +307,10 @@ def parse_week_column_dates(
         
         # Fallback: keep label but empty date
         columns.append(CharmaineWeekColumn(label=label, start_date=""))
-    
-    return columns
+
+    # `year` is the first column's; later columns take theirs by position (28-Dec, 4-Jan).
+    rolled = roll_year_strings([c.start_date for c in columns])
+    return [CharmaineWeekColumn(label=c.label, start_date=d) for c, d in zip(columns, rolled)]
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -404,12 +435,14 @@ def _parse_page_text_fallback(
     flight_start = ""
     flight_end = ""
     year = datetime.now().year
+    year_printed = False
 
     for raw_line in lines[:header_idx]:
         ls = raw_line.strip()
         yr_m = re.search(r'20\d{2}', ls)
         if yr_m:
             year = int(yr_m.group())
+            year_printed = True
         dm = re.search(r':(\d+)\s*seconds?', ls, re.IGNORECASE)
         if dm and duration_seconds == 30:
             duration_seconds = int(dm.group(1))
@@ -421,8 +454,10 @@ def _parse_page_text_fallback(
         # Flight dates: "5/5through6/2"
         fm = re.search(r'(\d{1,2}/\d{1,2})\s*through\s*(\d{1,2}/\d{1,2})', ls)
         if fm and not flight_start:
-            flight_start = _parse_flexible_date(fm.group(1), year)
-            flight_end   = _parse_flexible_date(fm.group(2), year)
+            flight_start, flight_end = _range_in_order(
+                _parse_flexible_date(fm.group(1), year),
+                _parse_flexible_date(fm.group(2), year),
+            )
 
     # Title-line advertiser fallback
     if not advertiser:
@@ -507,6 +542,7 @@ def _parse_page_text_fallback(
     if not parsed_lines:
         return None
 
+    year = _year_for_columns(week_labels, year, year_printed)
     week_columns = parse_week_column_dates(week_labels, year)
     market       = detect_market_from_text(text)
 
@@ -616,6 +652,7 @@ def _parse_page(
     campaign = ""
     duration_seconds = 30  # Default
     year = datetime.now().year
+    year_printed = False
     airtime_line = ""  # Initialized early; may be set from text or table
     
     # ── Strategy 1: Parse from free text lines (BDOG-style) ──
@@ -670,12 +707,14 @@ def _parse_page(
             year_match = re.search(r'20\d{2}', line_stripped)
             if year_match:
                 year = int(year_match.group())
+                year_printed = True
         
         # Flight schedule line (Ntooitive format: "Flight schedule 3/23/2026 -5/24/2026")
         if "flight schedule" in line_stripped.lower() and not year:
             year_match = re.search(r'20\d{2}', line_stripped)
             if year_match:
                 year = int(year_match.group())
+                year_printed = True
     
     # ── Strategy 2: Parse from header tables (Ntooitive-style) ──
     # These PDFs have structured key-value tables instead of free text
@@ -723,6 +762,7 @@ def _parse_page(
                 year_match = re.search(r'20\d{2}', val)
                 if year_match:
                     year = int(year_match.group())
+                    year_printed = True
             
             elif key_lower == "market" and not station:
                 station = val
@@ -782,6 +822,7 @@ def _parse_page(
         year_in_path = re.search(r'20\d{2}', pdf_path)
         if year_in_path:
             year = int(year_in_path.group())
+            year_printed = True
     
     # ═══════════════════════════════════════════════════════════════
     # PARSE MAIN DATA TABLE
@@ -901,6 +942,7 @@ def _parse_page(
             year_match = re.search(r'20\d{2}', cell_str)
             if year_match:
                 year = int(year_match.group())
+                year_printed = True
             break
 
     week_labels: list[str] = []
@@ -916,6 +958,7 @@ def _parse_page(
             start_date=table_flight_start,
         )]
     else:
+        year = _year_for_columns(week_labels, year, year_printed)
         week_columns = parse_week_column_dates(week_labels, year)
 
     # Parse flight dates from text or header table

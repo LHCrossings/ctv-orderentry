@@ -17,6 +17,11 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Optional
 
+try:  # package import (app, tests) or script import (parsers/ on sys.path)
+    from .week_years import roll_year_strings
+except ImportError:  # pragma: no cover
+    from week_years import roll_year_strings
+
 # ── Market / language mappings ────────────────────────────────────────────────
 
 _MARKET_MAP = {
@@ -302,7 +307,8 @@ def _parse_bdr_page(text: str) -> Optional[BDROrder]:
                     raw_dates.insert(0, f"{first_wk.month}/{first_wk.day}")
                 except Exception:
                     pass
-            week_dates = [_week_col_to_date(d, year) for d in raw_dates]
+            # `year` is the flight start's: later columns take theirs by position.
+            week_dates = roll_year_strings([_week_col_to_date(d, year) for d in raw_dates])
             break
 
     # ── Data rows ─────────────────────────────────────────────────────────

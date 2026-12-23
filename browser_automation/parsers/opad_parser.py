@@ -11,6 +11,11 @@ from typing import Dict, List, Optional
 
 import pdfplumber
 
+try:  # package import (app, tests) or script import (parsers/ on sys.path)
+    from .week_years import guess_year, roll_year_strings
+except ImportError:  # pragma: no cover
+    from week_years import guess_year, roll_year_strings
+
 # A day pattern by SHAPE (token or token-token), never a list of the patterns seen so
 # far: 'M-Tu' was not in the old list and matched as 'M' (NYSDOH 3180, 2026-10-15).
 _DAY_TOKEN = r'(?:M|Tu|W|Th|F|Sa|Su)'
@@ -163,7 +168,7 @@ def _extract_week_dates(text: str) -> List[str]:
     
     # First, extract the flight start to get the year
     flight_match = re.search(r'Flight Date:\s*\d{1,2}/\d{1,2}/(\d{4})', text)
-    year = flight_match.group(1) if flight_match else '2026'
+    year = flight_match.group(1) if flight_match else None
     
     # Find the line with week dates (before "Total STN Gross")
     week_line_match = re.search(r'# of SPOTS PER WEEK\s*([\d/\s]+)\s*Total STN', text)
@@ -172,6 +177,10 @@ def _extract_week_dates(text: str) -> List[str]:
         # Extract all M/D patterns
         date_patterns = re.findall(r'(\d{1,2}/\d{1,2})', dates_str)
         
+        if year is None and date_patterns:
+            # No flight date on the page: the first column is the occurrence nearest today.
+            mo, dy = date_patterns[0].split('/')
+            year = str(guess_year(int(mo), int(dy)))
         for date_pattern in date_patterns:
             # Add year to create full date
             full_date = f"{date_pattern}/{year}"
@@ -181,8 +190,10 @@ def _extract_week_dates(text: str) -> List[str]:
                 week_dates.append(dt.strftime('%m/%d/%Y'))
             except ValueError:
                 continue
-    
-    return week_dates
+
+    # The flight date gives the year of the FIRST column; later columns take theirs by
+    # position (a 12/28 - 1/31 flight has January columns in the next year).
+    return roll_year_strings(week_dates)
 
 
 def _extract_lines_from_page(text: str, num_weeks: int) -> List[OpADLine]:

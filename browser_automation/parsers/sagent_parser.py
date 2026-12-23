@@ -24,6 +24,11 @@ from typing import List, Tuple
 
 import pdfplumber
 
+try:  # package import (app, tests) or script import (parsers/ on sys.path)
+    from .week_years import roll_year_strings_back
+except ImportError:  # pragma: no cover
+    from week_years import roll_year_strings_back
+
 
 @dataclass(frozen=True)
 class SagentLine:
@@ -609,6 +614,11 @@ def analyze_weekly_distribution(
 
     # If we have proper week dates, create ranges with consecutive week combining
     if week_start_dates and len(week_start_dates) >= len(weekly_spots):
+        # The columns print no year and take the contract END's: the columns ahead of
+        # New Year are in the year before ("Dec 14" of a 12/14/26 - 01/10/27 flight).
+        full_dates = roll_year_strings_back(
+            [_convert_week_date_to_full(w, contract_end_date) for w in week_start_dates]
+        )
         i = 0
         while i < len(weekly_spots):
             spots = weekly_spots[i]
@@ -629,20 +639,14 @@ def analyze_weekly_distribution(
             range_end_idx = j - 1  # Last week with same spot count
 
             # Convert dates
-            start_date = _convert_week_date_to_full(
-                week_start_dates[range_start_idx],
-                contract_end_date
-            )
+            start_date = full_dates[range_start_idx]
 
             # End date is either:
             # - Day before next different week starts, or
             # - Contract end date if this is the last range
             if range_end_idx < len(week_start_dates) - 1:
                 # There's a next week - end day before it starts
-                next_week_date = _convert_week_date_to_full(
-                    week_start_dates[range_end_idx + 1],
-                    contract_end_date
-                )
+                next_week_date = full_dates[range_end_idx + 1]
                 end_date = _subtract_one_day(next_week_date)
             else:
                 # Last range - use contract end

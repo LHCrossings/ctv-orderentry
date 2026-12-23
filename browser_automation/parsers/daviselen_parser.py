@@ -309,7 +309,7 @@ def _extract_week_dates(text: str) -> List[str]:
     
     # Determine the year from the period line
     period_match = re.search(r'PERIOD FROM\s+[A-Z]+\d+/(\d+)', text)
-    year = f"20{period_match.group(1)}" if period_match else "2026"
+    year = f"20{period_match.group(1)}" if period_match else str(datetime.now().year)
     
     previous = None
     # Combine months and days

@@ -16,6 +16,11 @@ from typing import Dict, List, Optional
 
 import pdfplumber
 
+try:  # package import (app, tests) or script import (parsers/ on sys.path)
+    from .week_years import guess_year, roll_year_strings
+except ImportError:  # pragma: no cover
+    from week_years import guess_year, roll_year_strings
+
 
 @dataclass
 class MisfitLine:
@@ -124,12 +129,11 @@ class MisfitOrder:
             return ("Unknown", "Unknown")
         
         # Parse first week date
-        first_week = self.week_start_dates[0]
-        start_date = _parse_week_date(first_week, self.date)
-        
+        full = week_dates_full(self.week_start_dates, self.date)
+        start_date = full[0]
+
         # Parse last week date and add 6 days
-        last_week = self.week_start_dates[-1]
-        end_dt = _parse_week_date(last_week, self.date)
+        end_dt = full[-1]
         end_date_dt = datetime.strptime(end_dt, '%m/%d/%Y') + timedelta(days=6)
         end_date = end_date_dt.strftime('%m/%d/%Y')
         
@@ -222,7 +226,8 @@ def _normalize_date(date_str: str) -> str:
         }
         month = months.get(month_str)
         if month:
-            year = datetime.now().year
+            # An order date with no year is the occurrence nearest today.
+            year = guess_year(month, day, prefer_monday=False)
             return f"{month:02d}/{day:02d}/{year}"
     return date_str
 
@@ -519,6 +524,26 @@ def _parse_currency(value: str) -> float:
         return float(cleaned)
     except ValueError:
         return 0.0
+
+
+def week_dates_full(week_labels: List[str], order_date: str) -> List[str]:
+    """Every week column as MM/DD/YYYY. The order date gives a year to start from, not the
+    year of each column: the first column is the occurrence nearest the order date (an
+    order dated 12/20/2026 for the week of 4-Jan is January 2027) and later columns take
+    their year by position."""
+    full = [_parse_week_date(w, order_date) for w in week_labels]
+    try:
+        anchor = datetime.strptime(order_date, '%m/%d/%Y').date()
+        first = datetime.strptime(full[0], '%m/%d/%Y')
+    except (ValueError, TypeError, IndexError):
+        return roll_year_strings(full)
+    shift = guess_year(first.month, first.day, today=anchor) - first.year
+    if shift:
+        full = [
+            f"{d[:6]}{int(d[6:]) + shift}" if re.fullmatch(r'\d{2}/\d{2}/\d{4}', d) else d
+            for d in full
+        ]
+    return roll_year_strings(full)
 
 
 def _parse_week_date(week_str: str, order_date: str) -> str:
@@ -834,7 +859,7 @@ if __name__ == '__main__':
                 # Show if line needs splitting
                 flight_start, flight_end = order.get_flight_dates()
                 ranges = analyze_weekly_distribution(line.weekly_spots, 
-                                                    [_parse_week_date(w, order.date) for w in order.week_start_dates],
+                                                    week_dates_full(order.week_start_dates, order.date),
                                                     flight_end)
                 if len(ranges) > 1:
                     print(f"   ⚠ Will split into {len(ranges)} Etere lines")

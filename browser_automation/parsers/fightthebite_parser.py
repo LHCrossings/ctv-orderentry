@@ -8,6 +8,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
+try:  # package import (app, tests) or script import (parsers/ on sys.path)
+    from .week_years import guess_year, roll_years
+except ImportError:  # pragma: no cover
+    from week_years import guess_year, roll_years
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Dataclasses
 # ─────────────────────────────────────────────────────────────────────────────
@@ -206,7 +211,7 @@ def _parse_pdf(path: str) -> Optional[FTBOrder]:
         return None
 
     lines_text = text.splitlines()
-    year = 2026  # default; refined below from header dates
+    year = 2000  # placeholder: the PDF prints no year (resolved from the first column below)
 
     # Locate the header line containing "Insertion" and week date tokens
     hdr_line_idx = None
@@ -227,7 +232,10 @@ def _parse_pdf(path: str) -> Optional[FTBOrder]:
         print("[FTB PDF] Could not locate week-date header line")
         return None
 
-    year = week_starts[0].year
+    # No year on the PDF: the first column is the occurrence nearest today (a Monday
+    # first), and later columns take their year by position.
+    year = guess_year(week_starts[0].month, week_starts[0].day)
+    week_starts = roll_years([dt.replace(year=year) for dt in week_starts])
     week_start_dates = [_fmt_date(dt) for dt in week_starts]
     flight_end = _week_end_date(week_starts[-1])
     n_weeks = len(week_starts)

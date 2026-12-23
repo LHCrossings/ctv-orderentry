@@ -162,12 +162,11 @@ class ImpactQuarterOrder:
             return ("Unknown", "Unknown")
         
         # Parse first week date
-        first_week = self.week_start_dates[0]
-        start_date = _parse_week_date(first_week, self.year)
-        
+        full = _week_dates_full(self.week_start_dates, self.year)
+        start_date = full[0]
+
         # Parse last week date and add 6 days
-        last_week = self.week_start_dates[-1]
-        end_dt_str = _parse_week_date(last_week, self.year)
+        end_dt_str = full[-1]
         end_dt = datetime.strptime(end_dt_str, '%m/%d/%Y') + timedelta(days=6)
         end_date = end_dt.strftime('%m/%d/%Y')
         
@@ -540,6 +539,20 @@ def _parse_program_name(program_name: str) -> Tuple[str, str, str]:
     return (language, days, time)
 
 
+def _week_dates_full(week_dates: List[str], year: int) -> List[str]:
+    """Every week column of one quarter as MM/DD/YYYY. `year` is the QUARTER's year, so a
+    December column ahead of January is in the year before it (broadcast Q1 2027 starts
+    28-Dec-2026); `_parse_week_date` alone would put it in December 2027."""
+    full = [_parse_week_date(w, year) for w in week_dates]
+    months = [int(d[:2]) for d in full]
+    for k in range(1, len(months)):
+        if months[k - 1] - months[k] >= 6:
+            for i in range(k):
+                full[i] = f"{full[i][:6]}{year - 1}"
+            break
+    return full
+
+
 def _parse_week_date(week_str: str, year: int) -> str:
     """
     Parse week date string to MM/DD/YYYY format.
@@ -602,12 +615,13 @@ def analyze_weekly_distribution(weekly_spots: List[int], week_dates: List[str],
 
     ranges = []
     current_range = None
-    
+    full_dates = _week_dates_full(week_dates, year)
+
     for i, spots in enumerate(weekly_spots):
         if i >= len(week_dates):
             break
-        
-        week_start = _parse_week_date(week_dates[i], year)
+
+        week_start = full_dates[i]
         week_start_dt = datetime.strptime(week_start, '%m/%d/%Y')
         week_end = (week_start_dt + timedelta(days=6)).strftime('%m/%d/%Y')
         

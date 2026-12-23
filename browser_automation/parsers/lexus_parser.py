@@ -208,8 +208,11 @@ def resolve_week_dates(
         if slash_m:
             hdr_month = int(slash_m.group(1))
             hdr_day = int(slash_m.group(2))
+            # `year` is the broadcast month's: a December header in a January month is
+            # the year before, a January header in a December month the year after.
+            hdr_year = year + (hdr_month - month == -11) - (hdr_month - month == 11)
             try:
-                start = date(year, hdr_month, hdr_day)
+                start = date(hdr_year, hdr_month, hdr_day)
             except ValueError:
                 start = date(year, month, hdr_day)
             end = min(start + timedelta(days=(6 - start.weekday()) % 7), month_end)

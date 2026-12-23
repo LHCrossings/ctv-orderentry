@@ -4,6 +4,38 @@ Full text of each lesson, unchanged from `tasks/lessons.md` (split 2026-12-22). 
 
 ---
 
+
+## The December Sweep for a Single-Year Assumption Was Done on ONE Parser (2026-12-23)
+
+**What happened.** On 12/10 Daviselen entered four contracts with January weeks in 2026 and the
+lesson said "each December, sweep order AND traffic parsers for a single-year assumption". The fix
+went into Daviselen only. On 12/23 RPM Thunder Valley 11146 (flight 12/28/26 - 3/28/27, columns
+12/28, 1/4 ... 3/22) entered contracts 3359 and 3360 on January to March 2026: every column took the
+flight start's year. Lee: "contracts 3359 and 3360 entered wrong - with 2026 finish dates", then
+"please fix other parsers to not do this".
+
+**What the sweep found (grep `year` in every `parsers/*_parser.py`, then read each hit).**
+Same defect, three shapes:
+- one year for every week column: RPM, Opad, HL BDR, Charmaine, Misfit, Imprenta, Fight the Bite;
+- the year of the END or of the quarter for every column: Sagent, Impact (a 28-Dec column of Q1 2027
+  became December 2027);
+- one year for both ends of a flight or for every month column: Charmaine, TCAA added-value,
+  Polaris, RWNY; Lexus put a 12/28 header of a January month in the January year.
+Two parsers had a hard-coded `2026` default (Fight the Bite PDF, TCAA added-value) that would have
+dated every 2027 order in 2026.
+
+**Fix.** `parsers/week_years.py` holds the rules once: `roll_years` (year by position; a month that
+falls back by half a year or more is New Year), `roll_years_back` (columns given the END's year),
+`guess_year` (no year on the document: nearest to today, a Monday within half a year first; never
+a constant and never "the current year"). `tests/unit/test_order_week_years.py` has one test per
+parser. RPM also refuses an order whose week columns are outside the flight.
+
+**How to apply.** A lesson that says "sweep every X" is not done until the grep over every X is in
+the same commit. A new parser that reads month/day without a year imports `week_years`; it does
+not write `date(year, m, d)` in a loop with one `year`. Not changed, still open: a year taken from
+some OTHER date printed on the document (a proposal date in December for a January flight) on
+Charmaine's sheets.
+
 ## A Plan That Reads the Real Clock Has Tests That Expire — Inject `today`, Pin It to the Day the IO Arrived, and Test the Trim on Its Own
 
 **Session:** Lee, "I'm getting github errors" on a push that touched nothing near Graton (2026-11-03)

@@ -74,6 +74,7 @@ Stories: `tasks/lessons/parsers.md`
 - Cluster PDF words on raw coordinates with a tolerance between the jitter and the row pitch, never on `round()`. Regression-sweep all fixtures. (§ Never Cluster on `round(coordinate)`)
 - A value the document states in a labelled field (Admerasia `DMA:`) is settled; do not question it because a file name differs. (§ An Admerasia IO's Market Is the `DMA:` Line)
 - Every line range ends at min(end of its last counted week, flight end). When the header and the week grid disagree, the grid is the order. Previews show line dates beside the week columns. (§ A Line's Last Range Took the FLIGHT End, Not Its Last Week Column)
+- A parser that reads month/day with no year uses `parsers/week_years.py` (`roll_years`, `roll_years_back`, `guess_year`); never one `year` for a whole grid, never a constant year. "Sweep every X" is done when the grep over every X is in the commit. (§ The December Sweep for a Single-Year Assumption Was Done on ONE Parser)
 - Year-less week columns get their year from position (ascending, roll at New Year) and must fall inside the order's period; traffic dates use `traffic_dates.infer_year`. Each December, sweep order AND traffic parsers for a single-year assumption. (§ A Period Line Dates Only the FIRST Week Column)
 - Lines are dated from the grid's own week columns; flight dates are only boundaries. Do not use `consolidate_weeks_from_flight` when the document prints week dates. (§ The Flight Dates Are Boundaries; the Week COLUMNS Are the Order)
 
