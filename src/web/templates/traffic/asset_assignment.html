@@ -2419,10 +2419,15 @@
         const periods = tatariPeriods(r);
         const multi   = periods.length > 1;
 
-        let totalLines = 0, totalSpots = 0, errors = [];
+        let totalLines = 0, totalSpots = 0, errors = [], missing = [];
         try {
             for (const p of periods) {
                 const label = multi ? `${p.date_from_display} – ${p.date_to_display} ` : '';
+
+                // An ISCI that is not in Etere is left out of the rotation and its share
+                // goes to the ISCIs that were found. Collect them so the status line says so.
+                (p.spots || []).filter(s => !s.found).forEach(s =>
+                    missing.push(multi ? `${s.isci} (${label.trim()})` : s.isci));
 
                 // Group found spots by duration
                 const byDur = {};
@@ -2474,12 +2479,15 @@
                 }
             }
 
+            const missingNote = missing.length
+                ? ` Not in Etere: ${missing.join(', ')}. The share of ${missing.length === 1 ? 'this ISCI' : 'these ISCIs'} went to the other ISCIs of the flight. Parse and assign again when ${missing.length === 1 ? 'it is' : 'they are'} in Etere.`
+                : '';
             if (errors.length) {
                 statusEl.style.color = 'var(--nord13)';
-                statusEl.textContent = `Done — ${totalLines} line(s), ${totalSpots} spot(s). Skipped: ${errors.join(', ')}`;
+                statusEl.textContent = `Done — ${totalLines} line(s), ${totalSpots} spot(s). Skipped: ${errors.join(', ')}.${missingNote}`;
             } else {
-                statusEl.style.color = 'var(--nord14)';
-                statusEl.textContent = `Done — ${totalLines} line(s), ${totalSpots} spot(s) assigned.`;
+                statusEl.style.color = missing.length ? 'var(--nord13)' : 'var(--nord14)';
+                statusEl.textContent = `Done — ${totalLines} line(s), ${totalSpots} spot(s) assigned.${missingNote}`;
             }
         } catch (e) {
             statusEl.style.color  = 'var(--nord11)';
